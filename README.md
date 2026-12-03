@@ -43,12 +43,12 @@ Kata sandi semua akun sintetis adalah `CampusDemo2026!`. Tombol **Isi akun mahas
 
 ## Skenario demo
 
-1. Masuk sebagai mahasiswa di Android dan sebagai kontak atau petugas di web. Kontak awal mahasiswa adalah Raka. Petugas kampus selalu menerima SOS.
-2. Tekan **SOS**, tunggu lima detik, dan beri izin lokasi saat diminta. Tunjukkan SOS di kotak masuk. Buka tautan peta jika koordinat tersedia.
-3. Kembali ke perangkat pengirim, pilih **Akhiri SOS**, lalu periksa status **SOS selesai** di kotak masuk. Selama SOS aktif, pengirim mencoba mengambil lokasi baru setiap sekitar 15 detik saat aplikasinya terlihat.
+1. Masuk sebagai mahasiswa di Android dan sebagai petugas di browser laptop. Kontak awal mahasiswa adalah Raka. Petugas kampus selalu menerima SOS.
+2. Tekan **SOS**, tunggu lima detik, dan beri izin lokasi saat diminta. Tunjukkan waktu pembaruan dan akurasi lokasi di kotak masuk. Gunakan **Buka di peta** jika koordinat tersedia.
+3. Sebagai petugas, tekan **Saya tanggapi** dan periksa pesan **Petugas kampus mulai menanggapi** di HP mahasiswa. Dari HP, pilih **Akhiri SOS** dan periksa status **SOS selesai** di kotak masuk. Selama SOS aktif, pengirim mencoba mengambil lokasi baru setiap sekitar 15 detik saat aplikasinya terlihat.
 4. Ulangi dengan peran sebaliknya. Masuk sebagai mahasiswa di web dan sebagai kontak atau petugas di Android. Pakai **Batalkan SOS** saat hitung mundur untuk memastikan kotak masuk tidak bertambah.
-5. Dengan halaman atau aplikasi mahasiswa sudah terbuka, putuskan koneksi ke laptop dan mulai SOS. Setelah jaringan pulih, biarkan pengirim terbuka agar SOS dikirim ulang dengan ID yang sama.
-6. Cabut izin lokasi Android atau gunakan web dari alamat HTTP jaringan lokal, lalu ulangi. SOS tetap tampil di kotak masuk dengan status **Koordinat belum tersedia**.
+5. Untuk latihan cadangan, putuskan koneksi HP ke laptop ketika aplikasi mahasiswa sudah terbuka, lalu mulai SOS. Tunjukkan **Menunggu koneksi** di HP. Pulihkan koneksi, biarkan pengirim terbuka, dan pastikan hanya satu SOS baru muncul di kotak masuk.
+6. Cabut izin lokasi Android atau gunakan web dari alamat HTTP jaringan lokal, lalu ulangi. SOS tetap tampil dengan **Koordinat belum tersedia** dan petugas bisa menanggapinya.
 
 Browser bisa meminta izin lokasi melalui HTTPS atau alamat loopback seperti `http://127.0.0.1:5000` di laptop. Melalui alamat HTTP jaringan lokal, SOS dari web dikirim tanpa koordinat. APK dapat memakai lokasi Android di kedua jaringan jika izin tersedia.
 
