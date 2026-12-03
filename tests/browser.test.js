@@ -132,10 +132,22 @@ test('web roles and SOS recovery through the Firebase emulators', { timeout: 145
     JSON.parse(localStorage.getItem(key + id)).id), { key: outbox, ids });
   assert.deepEqual(stored, ids);
   await first.close();
+  const futureId = 'b0'.repeat(16);
+  await second.evaluate(({ key, id }) => {
+    localStorage.setItem(key + id, JSON.stringify({
+      id, status: 'pending', occurredAt: new Date(Date.now() + 600000).toISOString(), location: null,
+    }));
+  }, { key: outbox, id: futureId });
+  const rejected = second.waitForResponse((response) =>
+    response.url() === origin + '/api/sos/' + futureId && response.status() === 400);
   const recovered = second.waitForResponse((response) =>
     response.url() === origin + '/api/sos/' + ids[0] && response.ok());
   await second.unroute('**/api/sos/**');
   await second.evaluate(() => window.dispatchEvent(new Event('online')));
+  await rejected;
   assert.equal((await (await recovered).json()).status, 'active');
   await second.getByRole('heading', { name: 'SOS aktif', exact: true }).waitFor();
+  await second.getByRole('button', { name: 'Akhiri SOS', exact: true }).click();
+  await second.getByRole('dialog').getByRole('button', { name: 'Akhiri SOS', exact: true }).click();
+  await second.getByRole('heading', { name: 'SOS selesai', exact: true }).waitFor();
 });

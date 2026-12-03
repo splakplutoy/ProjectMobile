@@ -135,11 +135,21 @@ function startStudentView(profile, api, rememberAccount, requireSignIn) {
     const updateLocation = phase === 'active' && Date.now() >= nextUpdate && secureLocation;
     if (!sendCurrent && !queued.length && !updateLocation) return;
     syncing = true;
+    let deliveryError = '';
+    async function deliver(entry) {
+      try {
+        return await sendStored(entry);
+      } catch (error) {
+        if (error.status !== 400 && error.status !== 403) throw error;
+        deliveryError = error.message;
+        return null;
+      }
+    }
     try {
       if (sendCurrent) {
-        const result = await sendStored(incident);
+        const result = await deliver(incident);
         if (stopped) return;
-        if (incident.status === phase) {
+        if (result && incident.status === phase) {
           incident = result;
           persist();
         }
@@ -148,8 +158,9 @@ function startStudentView(profile, api, rememberAccount, requireSignIn) {
       for (const entry of queued) {
         const latest = outbox.latest(entry);
         if (latest.status === 'active' || latest.status === 'finished') continue;
-        const result = await sendStored(latest);
+        const result = await deliver(latest);
         if (stopped) return;
+        if (!result) continue;
         const saved = outbox.save(result, false);
         if (!seconds && (!incident || incident.status === 'finished')) {
           incident = outbox.save(saved);
@@ -158,7 +169,9 @@ function startStudentView(profile, api, rememberAccount, requireSignIn) {
       if (updateLocation && incident.status === 'active' && !document.hidden) {
         nextUpdate = Date.now() + 15000;
         const location = await getLocation();
-        if (stopped || !location || document.hidden || incident.status !== phase) return;
+        if (stopped) return;
+        refreshStored();
+        if (!location || document.hidden || incident.status !== phase) return;
         const result = await api('/sos/' + incident.id + '/location', {
           method: 'POST', body: { location },
         });
@@ -167,7 +180,7 @@ function startStudentView(profile, api, rememberAccount, requireSignIn) {
         incident.status = result.status;
         persist();
       }
-      notice = '';
+      notice = deliveryError;
     } catch (error) {
       if (stopped) return;
       if (error.status === 401) requireSignIn();

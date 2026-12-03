@@ -58,7 +58,9 @@ function studentOutbox(uid) {
     }
     let id;
     try { id = sessionStorage.getItem(selectionKey); } catch { /* Recover from the outbox. */ }
-    const selected = id ? latest(read(keyFor(id)) ?? { id, status: 'finished' }) : null;
+    const stored = id ? read(keyFor(id)) : null;
+    const marker = id && localStorage.getItem(finishedPrefix + id) ? { id, status: 'finished' } : null;
+    const selected = stored ? latest(stored) : marker;
     if (selected && selected.status !== 'finished') return selected;
     return pending()[0] ?? selected ?? legacy;
   }
