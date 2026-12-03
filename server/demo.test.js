@@ -43,7 +43,11 @@ test('SOS reaches only authorized recipients, survives retries, and stops after 
 
   const id = randomBytes(16).toString('hex');
   const post = (path, body, source = token) => request('/sos/' + id + path, { method: 'POST', token: source, body });
-  const inbox = async (session) => (await request('/inbox', { token: session.token })).data.alerts;
+  const inbox = async (session) => {
+    const { data } = await request('/inbox', { token: session.token });
+    assert.equal(data.canRespond, session === petugas);
+    return data.alerts;
+  };
   const time = new Date(Date.now() - 4000).toISOString();
   const initial = { occurredAt: time, location: null };
   assert.equal((await post('', initial, friend.token)).code, 403);
@@ -57,8 +61,22 @@ test('SOS reaches only authorized recipients, survives retries, and stops after 
   assert.equal(matches(await inbox(petugas)).length, 1);
   assert.equal(matches(await inbox(unrelated)).length, 0);
 
+  const responsePath = '/inbox/student_' + id + '/respond';
+  const respond = (session) => request(responsePath, { method: 'POST', token: session.token });
+  const read = (session) => request('/sos/' + id, { token: session.token });
+  assert.deepEqual((await read(student)).data, { status: 'active', respondedAt: null });
+  assert.equal((await read(friend)).code, 403);
+  assert.equal((await respond(student)).code, 403);
+  assert.equal((await respond(friend)).code, 403);
+  const [response, duplicate] = await Promise.all([respond(petugas), respond(petugas)]);
+  assert.equal(response.code, 200);
+  assert.deepEqual(duplicate, response);
+  assert.ok(Number.isFinite(Date.parse(response.data.respondedAt)));
+  assert.deepEqual((await read(student)).data, { status: 'active', ...response.data });
+  assert.equal(matches(await inbox(petugas))[0].respondedAt, response.data.respondedAt);
+
   const location = { ...campus.post, accuracy: 15, observedAt: new Date().toISOString() };
-  assert.equal((await post('/location', { location })).data.status, 'active');
+  assert.deepEqual((await post('/location', { location })).data, { status: 'active', ...response.data });
   assert.equal((await post('/location', { location: { ...location, accuracy: 100, observedAt: time } })).code, 200);
   const updated = matches(await inbox(friend))[0];
   assert.equal(updated.location.distanceToPost, 0);
@@ -71,10 +89,20 @@ test('SOS reaches only authorized recipients, survives retries, and stops after 
   const finished = matches(await inbox(friend))[0];
   assert.equal(finished.status, 'finished');
   assert.equal(finished.location.accuracy, 15);
+  assert.equal(finished.respondedAt, response.data.respondedAt);
+  assert.equal((await respond(petugas)).code, 409);
 
   const cancelled = randomBytes(16).toString('hex');
   const cancelledPath = '/sos/' + cancelled;
   assert.equal((await request(cancelledPath + '/finish', { method: 'POST', token })).data.status, 'finished');
   assert.equal((await request(cancelledPath, { method: 'POST', token, body: initial })).data.status, 'finished');
   assert.equal((await inbox(petugas)).filter((alert) => alert.id.endsWith(cancelled)).length, 0);
+  const cancelledResponse = '/inbox/student_' + cancelled + '/respond';
+  assert.equal((await request(cancelledResponse, { method: 'POST', token: petugas.token })).code, 404);
+
+  const closedPath = '/sos/' + randomBytes(16).toString('hex');
+  await request(closedPath, { method: 'POST', token, body: initial });
+  await request(closedPath + '/finish', { method: 'POST', token });
+  const closedResponse = '/inbox/student_' + closedPath.split('/').at(-1) + '/respond';
+  assert.equal((await request(closedResponse, { method: 'POST', token: petugas.token })).code, 409);
 });
