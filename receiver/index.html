@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+  <title>Campus Safety SOS</title>
+  <link rel="stylesheet" href="receiver.css">
+  <script src="outbox.js" defer></script>
+  <script src="student.js" defer></script>
+  <script src="receiver.js" defer></script>
+</head>
+<body>
+  <header class="mast">
+    <div class="wrap bar">
+      <span class="brand">Campus Safety SOS</span>
+      <span class="environment">Demo kampus</span>
+    </div>
+  </header>
+  <main class="wrap">
+    <section id="signin" class="entry">
+      <div class="intro">
+        <h1>Masuk</h1>
+        <p>Masuk sebagai mahasiswa untuk mengirim SOS, atau gunakan akun kontak dan petugas untuk membuka kotak masuk.</p>
+      </div>
+      <form id="login" class="panel">
+        <label for="email">Email akun</label>
+        <input id="email" type="email" autocomplete="username" required>
+        <label for="password">Kata sandi</label>
+        <input id="password" type="password" autocomplete="current-password" required>
+        <p id="login-status" class="error" role="status" hidden></p>
+        <button id="submit" type="submit" class="primary">Masuk</button>
+        <div class="shortcuts">
+          <button type="button" class="quiet" data-account="mahasiswa">Isi akun mahasiswa uji</button>
+          <button type="button" class="quiet" data-account="kontak">Isi akun kontak uji</button>
+          <button type="button" class="quiet" data-account="petugas">Isi akun petugas uji</button>
+        </div>
+      </form>
+    </section>
+    <section id="inbox" hidden>
+      <div class="inbox-head">
+        <div>
+          <p id="recipient" class="recipient"></p>
+          <h1>Kotak masuk SOS</h1>
+          <p id="connection" class="connection" role="status">Memuat permintaan…</p>
+        </div>
+        <button id="logout" type="button" class="quiet">Keluar</button>
+      </div>
+      <p id="live-count" class="live-count" role="status"></p>
+      <div id="alerts" class="alerts"></div>
+    </section>
+    <section id="student" hidden>
+      <div class="inbox-head">
+        <div>
+          <p id="student-name" class="recipient"></p>
+          <h1>Permintaan bantuan</h1>
+          <p id="student-recipients" class="connection"></p>
+        </div>
+        <button id="student-logout" type="button" class="quiet">Keluar</button>
+      </div>
+      <div class="student-layout">
+        <section class="student-action">
+          <button id="student-send" class="send-sos" type="button">SOS <span>Minta bantuan</span></button>
+          <button id="student-resume" class="quiet" type="button" hidden>Lanjutkan SOS tersimpan</button>
+          <div id="student-countdown" class="panel countdown" hidden>
+            <h2>Kirim SOS dalam</h2>
+            <p id="student-seconds" class="seconds" role="status"></p>
+            <button id="student-cancel" class="quiet" type="button">Batalkan SOS</button>
+          </div>
+          <div class="panel" role="status">
+            <h2 id="student-status"></h2>
+            <p id="student-status-detail"></p>
+          </div>
+          <p id="student-notice" class="error" role="status" hidden></p>
+          <p id="student-location-help" class="location-help" hidden></p>
+          <section id="student-location" class="panel" hidden>
+            <h2>Lokasi terbaru</h2>
+            <p id="student-coordinates" class="coords"></p>
+            <p id="student-accuracy"></p>
+            <p id="student-campus"></p>
+          </section>
+          <button id="student-finish" class="quiet" type="button" hidden>Akhiri SOS</button>
+        </section>
+        <aside class="student-details">
+          <details class="panel">
+            <summary>Kontak darurat</summary>
+            <p>Pilihan kontak berlaku untuk SOS berikutnya. Petugas kampus uji selalu menerima SOS.</p>
+            <div id="student-contacts" class="contact-options"></div>
+            <button id="student-save-contacts" type="button" class="quiet">Simpan kontak</button>
+            <p id="student-contact-status" role="status"></p>
+          </details>
+          <details class="panel">
+            <summary>Profil mahasiswa</summary>
+            <p id="student-profile"></p>
+          </details>
+        </aside>
+      </div>
+      <dialog id="student-finish-dialog" class="panel">
+        <h2>Akhiri SOS?</h2>
+        <p>Aplikasi akan berhenti memperbarui lokasi.</p>
+        <div class="dialog-actions">
+          <button id="student-finish-back" class="quiet" type="button">Kembali</button>
+          <button id="student-finish-yes" class="primary" type="button">Akhiri SOS</button>
+        </div>
+      </dialog>
+    </section>
+  </main>
+</body>
+</html>

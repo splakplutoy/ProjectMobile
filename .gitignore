@@ -1,0 +1,8 @@
+/.scratch/
+/node_modules/
+/firebase-debug*.log
+/firestore-debug.log
+/.firebase/
+/.emulator-data/
+/ui-debug.log
+/.firebase-test-*.json

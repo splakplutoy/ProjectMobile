@@ -1,0 +1,17 @@
+{
+  "name": "campus-safety-sos",
+  "private": true,
+  "engines": {
+    "node": "24.x"
+  },
+  "scripts": {
+    "demo": "firebase emulators:start --project demo-campus-safety --only auth,firestore,functions,hosting --import .emulator-data --export-on-exit .emulator-data",
+    "seed": "node server/seed.js",
+    "test:demo": "node scripts/test-demo.js",
+    "test:ci": "node scripts/test-demo.js --browser"
+  },
+  "devDependencies": {
+    "firebase-tools": "15.38.0",
+    "playwright": "1.65.2"
+  }
+}
