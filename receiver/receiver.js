@@ -1,5 +1,9 @@
 const $ = (selector) => document.querySelector(selector);
-let token = null;
+const sessionKey = 'campus-safety-sos.account';
+let session = null;
+let account = null;
+let refreshTask = null;
+let stopStudent = null;
 let timer = null;
 let rendered = '';
 let generation = 0;
@@ -8,9 +12,9 @@ const timestamp = new Intl.DateTimeFormat('id-ID', {
   timeStyle: 'medium',
 });
 
-async function api(path, options = {}) {
+async function request(path, options, credentials) {
   const headers = {};
-  if (token) headers.Authorization = 'Bearer ' + token;
+  if (credentials?.token) headers.Authorization = 'Bearer ' + credentials.token;
   if (options.body) headers['Content-Type'] = 'application/json';
   const response = await fetch('/api' + path, {
     method: options.method || 'GET',
@@ -18,20 +22,62 @@ async function api(path, options = {}) {
     body: options.body ? JSON.stringify(options.body) : undefined,
     signal: AbortSignal.timeout(path === '/session' ? 20000 : 8000),
   });
-  const data = await response.json();
-  if (!response.ok) {
-    const error = new Error(data.error || 'Backend demo sedang tidak dapat dihubungi.');
-    error.status = response.status;
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data) {
+    const error = new Error(data?.error || 'Backend demo sedang tidak dapat dihubungi.');
+    error.status = response.ok ? 502 : response.status;
     throw error;
   }
   return data;
 }
 
+function rememberAccount() {
+  try {
+    if (session && account) sessionStorage.setItem(sessionKey, JSON.stringify({ session, account }));
+    else sessionStorage.removeItem(sessionKey);
+  } catch {
+    // Signing in still works when tab storage is unavailable.
+  }
+}
+
+async function api(path, options = {}) {
+  const owner = generation;
+  const previous = session;
+  try {
+    return await request(path, options, previous);
+  } catch (error) {
+    if (error.status !== 401 || path.startsWith('/session') ||
+        owner !== generation || !previous?.refreshToken) throw error;
+    if (session === previous) {
+      const task = refreshTask ??= request('/session/refresh', {
+        method: 'POST', body: { refreshToken: previous.refreshToken },
+      }).then((updated) => {
+        if (owner !== generation) return;
+        session = updated;
+        rememberAccount();
+      });
+      try {
+        await task;
+      } finally {
+        if (refreshTask === task) refreshTask = null;
+      }
+    }
+    if (owner !== generation || !session) throw error;
+    return request(path, options, session);
+  }
+}
+
 function signOut() {
   generation += 1;
   clearTimeout(timer);
-  token = null;
+  stopStudent?.();
+  stopStudent = null;
+  session = null;
+  account = null;
+  refreshTask = null;
+  rememberAccount();
   rendered = '';
+  $('#student').hidden = true;
   $('#inbox').hidden = true;
   $('#signin').hidden = false;
   $('#alerts').replaceChildren();
@@ -39,7 +85,7 @@ function signOut() {
   $('#login-status').hidden = true;
   $('#password').value = '';
   $('#email').focus();
-  document.title = 'Penerima SOS · Campus Safety';
+  document.title = 'Campus Safety SOS';
 }
 
 function element(tag, text, className) {
@@ -121,7 +167,29 @@ async function refresh(owner) {
   }
 }
 
+function showAccount(profile) {
+  if (!['student', 'contact', 'campus'].includes(profile?.role)) {
+    throw new Error('Peran akun ini tidak didukung.');
+  }
+  account = profile;
+  rememberAccount();
+  const owner = ++generation;
+  $('#signin').hidden = true;
+  $('#password').value = '';
+  if (profile.role === 'student') {
+    $('#student').hidden = false;
+    document.title = 'Permintaan bantuan · Campus Safety';
+    stopStudent = startStudentView(profile, api, rememberAccount);
+    return;
+  }
+  $('#recipient').textContent = profile.name;
+  $('#inbox').hidden = false;
+  connection('Memuat permintaan…', '');
+  void refresh(owner);
+}
+
 $('#logout').addEventListener('click', signOut);
+$('#student-logout').addEventListener('click', signOut);
 for (const button of document.querySelectorAll('[data-account]')) {
   button.addEventListener('click', () => {
     $('#email').value = button.dataset.account + '@example.test';
@@ -133,24 +201,19 @@ $('#login').addEventListener('submit', async (event) => {
   event.preventDefault();
   const submit = $('#submit');
   const message = $('#login-status');
+  if (submit.disabled) return;
   submit.disabled = true;
   message.hidden = true;
   try {
-    const session = await api('/session', {
+    session = await api('/session', {
       method: 'POST',
       body: { email: $('#email').value, password: $('#password').value },
     });
-    token = session.token;
-    const profile = await api('/me');
-    if (profile.role === 'student') throw new Error('Gunakan akun kontak atau petugas uji.');
-    $('#recipient').textContent = profile.name;
-    $('#signin').hidden = true;
-    $('#password').value = '';
-    $('#inbox').hidden = false;
-    connection('Memuat permintaan…', '');
-    refresh(++generation);
+    showAccount(await api('/me'));
   } catch (error) {
-    token = null;
+    session = null;
+    account = null;
+    rememberAccount();
     message.hidden = false;
     message.textContent = error.status ? error.message
       : (error instanceof TypeError || error.name === 'TimeoutError'
@@ -159,3 +222,13 @@ $('#login').addEventListener('submit', async (event) => {
     submit.disabled = false;
   }
 });
+
+try {
+  const saved = JSON.parse(sessionStorage.getItem(sessionKey));
+  if (saved?.session?.token && saved?.account?.uid) {
+    session = saved.session;
+    showAccount(saved.account);
+  }
+} catch {
+  signOut();
+}

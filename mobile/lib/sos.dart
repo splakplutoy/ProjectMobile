@@ -142,11 +142,15 @@ class SosController extends ChangeNotifier with WidgetsBindingObserver {
   DateTime _nextPosition = DateTime.now();
 
   bool get signedIn => profile != null;
+  bool get isStudent => profile?['role'] == 'student';
   String get status => incident?['status'] as String? ?? 'idle';
   Json? get location => incident?['location'] as Json?;
   bool get canStart =>
-      seconds == 0 && !syncing && (status == 'idle' || status == 'finished');
-  bool get canEnd => status == 'pending' || status == 'active';
+      isStudent &&
+      seconds == 0 &&
+      !syncing &&
+      (status == 'idle' || status == 'finished');
+  bool get canEnd => isStudent && (status == 'pending' || status == 'active');
   final Set<String> _retryStatuses = {'pending', 'closing'};
 
   Future<void> initialize() async {
@@ -176,7 +180,7 @@ class SosController extends ChangeNotifier with WidgetsBindingObserver {
     } finally {
       loading = false;
       notifyListeners();
-      if (signedIn) _startPolling();
+      if (isStudent) _startPolling();
     }
   }
 
@@ -215,11 +219,8 @@ class SosController extends ChangeNotifier with WidgetsBindingObserver {
         body: {'email': email.trim(), 'password': password},
       );
       final user = await next.call('GET', 'me');
-      if (user['role'] != 'student') {
-        throw const ApiFailure(
-          403,
-          'Gunakan akun mahasiswa pada aplikasi ini.',
-        );
+      if (!const {'student', 'contact', 'campus'}.contains(user['role'])) {
+        throw const ApiFailure(403, 'Peran akun ini tidak didukung.');
       }
       final storedIncident =
           profile?['uid'] == user['uid'] && next.origin == _api?.origin;
@@ -235,7 +236,7 @@ class SosController extends ChangeNotifier with WidgetsBindingObserver {
         profile = null;
         rethrow;
       }
-      _startPolling();
+      if (isStudent) _startPolling();
       return true;
     } catch (error) {
       message = _describe(error);
@@ -248,7 +249,7 @@ class SosController extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> signOut() async {
-    if (!canStart) return;
+    if (isStudent && !canStart) return;
     _poll?.cancel();
     _api?.close();
     _api = null;
@@ -262,6 +263,15 @@ class SosController extends ChangeNotifier with WidgetsBindingObserver {
     } finally {
       notifyListeners();
     }
+  }
+
+  Future<List<Json>> readInbox() async {
+    final api = _api;
+    if (api == null || isStudent) {
+      throw const ApiFailure(403, 'Masuk dengan akun penerima.');
+    }
+    final data = await api.call('GET', 'inbox');
+    return (data['alerts'] as List).cast<Json>();
   }
 
   Future<bool> saveContacts(Set<String> ids) async {

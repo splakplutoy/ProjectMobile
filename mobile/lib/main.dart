@@ -1,8 +1,11 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'sos.dart';
+
+part 'recipient.dart';
 
 const ink = Color(0xFF132D40);
 const muted = Color(0xFF496275);
@@ -88,7 +91,8 @@ class _CampusSafetyAppState extends State<CampusSafetyApp> {
               body: Center(child: CircularProgressIndicator()),
             );
           }
-          return sos.signedIn ? SenderHome(sos: sos) : SignIn(sos: sos);
+          if (!sos.signedIn) return SignIn(sos: sos);
+          return sos.isStudent ? SenderHome(sos: sos) : RecipientHome(sos: sos);
         },
       ),
     );
@@ -142,13 +146,10 @@ class _SignInState extends State<SignIn> {
               children: [
                 const Brand(),
                 const SizedBox(height: 32),
-                Text(
-                  'Masuk sebagai\nmahasiswa',
-                  style: Theme.of(context).textTheme.headlineLarge,
-                ),
+                Text('Masuk', style: Theme.of(context).textTheme.headlineLarge),
                 const SizedBox(height: 10),
                 const Text(
-                  'Gunakan alamat laptop dan akun mahasiswa uji.',
+                  'Gunakan alamat laptop dan pilih akun uji.',
                   style: TextStyle(color: muted),
                 ),
                 const SizedBox(height: 24),
@@ -166,9 +167,7 @@ class _SignInState extends State<SignIn> {
                   controller: email,
                   keyboardType: TextInputType.emailAddress,
                   autocorrect: false,
-                  decoration: const InputDecoration(
-                    labelText: 'Email mahasiswa',
-                  ),
+                  decoration: const InputDecoration(labelText: 'Email akun'),
                 ),
                 const SizedBox(height: 12),
                 TextField(
@@ -183,14 +182,24 @@ class _SignInState extends State<SignIn> {
                   onPressed: sos.signingIn ? null : submit,
                   child: Text(sos.signingIn ? 'Sedang masuk…' : 'Masuk'),
                 ),
-                TextButton(
-                  onPressed: sos.signingIn
-                      ? null
-                      : () {
-                          email.text = 'mahasiswa@example.test';
-                          password.text = 'CampusDemo2026!';
-                        },
-                  child: const Text('Isi akun mahasiswa uji'),
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  children: [
+                    for (final (account, label) in const [
+                      ('mahasiswa', 'Isi akun mahasiswa uji'),
+                      ('kontak', 'Isi akun kontak uji'),
+                      ('petugas', 'Isi akun petugas uji'),
+                    ])
+                      TextButton(
+                        onPressed: sos.signingIn
+                            ? null
+                            : () {
+                                email.text = '$account@example.test';
+                                password.text = 'CampusDemo2026!';
+                              },
+                        child: Text(label),
+                      ),
+                  ],
                 ),
               ],
             ),

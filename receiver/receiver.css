@@ -70,3 +70,70 @@ button:disabled { opacity: .6; cursor: wait; }
   .entry { grid-template-columns: 1.1fr 1fr; gap: min(7vw, 4rem); }
   .intro { padding-top: .8rem; }
 }
+
+.student-layout,
+.student-action,
+.student-details {
+  display: grid;
+  align-content: start;
+  gap: .875rem;
+}
+.student-action > .panel h2 + p,
+.student-details details p,
+#student-finish-dialog p {
+  margin-top: .25rem;
+}
+.send-sos {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  min-height: 6rem;
+  border: 1px solid var(--signal);
+  border-radius: .9rem;
+  background: var(--signal);
+  color: white;
+  font-size: 2rem;
+  line-height: 1.2;
+}
+.send-sos span { font-size: 1rem; font-weight: 500; }
+.countdown { text-align: center; }
+.seconds {
+  color: var(--signal);
+  font-size: 2.375rem;
+  line-height: 1.2;
+  font-weight: 750;
+  margin-block: .4rem .85rem;
+}
+.location-help { font-size: .9rem; }
+.student-details summary { cursor: pointer; font-weight: 700; }
+.contact-options { margin-block: .625rem; }
+.contact-options label {
+  display: flex;
+  width: fit-content;
+  align-items: center;
+  gap: .5rem;
+  min-height: 2.75rem;
+  font-weight: 500;
+}
+.contact-options input {
+  accent-color: var(--ink);
+  min-height: auto;
+  width: 1.1rem;
+  height: 1.1rem;
+  margin: 0;
+}
+#student-finish-dialog {
+  width: min(26rem, calc(100% - 2rem));
+  color: var(--ink);
+}
+#student-finish-dialog::backdrop { background: rgb(19 45 64 / 40%); }
+.dialog-actions {
+  display: flex;
+  justify-content: end;
+  flex-wrap: wrap;
+  gap: .5rem;
+  margin-top: 1rem;
+}
+@media (min-width: 48rem) {
+  .student-layout { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
+}

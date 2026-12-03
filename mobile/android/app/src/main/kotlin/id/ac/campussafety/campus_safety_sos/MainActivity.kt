@@ -1,5 +1,8 @@
 package id.ac.campussafety.campus_safety_sos
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -11,6 +14,25 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "stateDirectory" -> result.success(filesDir.absolutePath)
+                    "openMap" -> {
+                        val latitude = call.argument<Number>("latitude")?.toDouble()
+                        val longitude = call.argument<Number>("longitude")?.toDouble()
+                        if (latitude == null || longitude == null ||
+                            latitude !in -90.0..90.0 || longitude !in -180.0..180.0) {
+                            result.error("invalid_location", "Koordinat tidak valid.", null)
+                        } else {
+                            val url = Uri.parse("https://www.google.com/maps/search").buildUpon()
+                                .appendQueryParameter("api", "1")
+                                .appendQueryParameter("query", "$latitude,$longitude")
+                                .build()
+                            try {
+                                startActivity(Intent(Intent.ACTION_VIEW, url))
+                                result.success(null)
+                            } catch (_: ActivityNotFoundException) {
+                                result.error("no_map_app", "Peta belum tersedia.", null)
+                            }
+                        }
+                    }
                     else -> result.notImplemented()
                 }
             }

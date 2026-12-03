@@ -20,7 +20,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test(
-    'SOS retries after restart and can finish during an in-flight request',
+    'Sender retries after restart; recipient roles open the inbox',
     () async {
       await HttpOverrides.runWithHttpOverrides(() async {
         final directory = await Directory.systemTemp.createTemp(
@@ -29,6 +29,7 @@ void main() {
         final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
         final attempts = <String>[];
         var reachable = false;
+        var role = 'student';
         Completer<void>? holdCreate;
         final binding =
             TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -53,7 +54,15 @@ void main() {
                 jsonEncode({'token': 'demo', 'refreshToken': 'demo'}),
               );
             case '/api/me':
-              response.write(jsonEncode({'uid': 'student', 'role': 'student'}));
+              response.write(jsonEncode({'uid': role, 'role': role}));
+            case '/api/inbox':
+              response.write(
+                jsonEncode({
+                  'alerts': [
+                    {'id': 'test-sos'},
+                  ],
+                }),
+              );
             default:
               attempts.add(path);
               final finishing = path.endsWith('/finish');
@@ -117,6 +126,26 @@ void main() {
           );
           final second = reopened.incident!['id'];
           expect(attempts, ['/api/sos/$second', '/api/sos/$second/finish']);
+          await expectLater(reopened.readInbox(), throwsA(isA<ApiFailure>()));
+          await reopened.signOut();
+
+          for (final receiverRole in ['contact', 'campus']) {
+            role = receiverRole;
+            expect(
+              await reopened.signIn(
+                '127.0.0.1:${server.port}',
+                'demo@example.test',
+                'demo',
+              ),
+              isTrue,
+            );
+            expect(reopened.profile?['role'], receiverRole);
+            expect((await reopened.readInbox()).single['id'], 'test-sos');
+            reopened.startCountdown();
+            expect(reopened.seconds, 0);
+            await reopened.signOut();
+            expect(reopened.signedIn, isFalse);
+          }
         } finally {
           if (holdCreate != null && !holdCreate.isCompleted) {
             holdCreate.complete();
