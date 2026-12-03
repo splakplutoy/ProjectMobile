@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { randomBytes } = require('node:crypto');
 const { password, campus } = require('./demo-data');
 
-const base = 'http://127.0.0.1:5000/api';
+const base = (process.env.CAMPUS_TEST_ORIGIN || 'http://127.0.0.1:5000') + '/api';
 const headers = (token) => ({
   'Content-Type': 'application/json',
   ...(token ? { Authorization: 'Bearer ' + token } : {}),

@@ -3,8 +3,11 @@ const { getAuth } = require('firebase-admin/auth');
 const { getFirestore } = require('firebase-admin/firestore');
 const { projectId, password, accounts } = require('./demo-data');
 
-process.env.FIREBASE_AUTH_EMULATOR_HOST = '127.0.0.1:9099';
-process.env.FIRESTORE_EMULATOR_HOST = '127.0.0.1:8080';
+process.env.FIREBASE_AUTH_EMULATOR_HOST ??= '127.0.0.1:9099';
+process.env.FIRESTORE_EMULATOR_HOST ??= '127.0.0.1:8080';
+for (const host of [process.env.FIREBASE_AUTH_EMULATOR_HOST, process.env.FIRESTORE_EMULATOR_HOST]) {
+  if (!/^127\.0\.0\.1:\d+$/u.test(host)) throw new Error('Akun uji hanya dapat dibuat di emulator loopback.');
+}
 initializeApp({ projectId });
 
 async function seed() {

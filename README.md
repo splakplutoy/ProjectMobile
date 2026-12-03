@@ -56,5 +56,6 @@ Area kampus berupa lingkaran uji dengan radius 400 meter. Jarak ke pos dihitung 
 
 ## Pemeriksaan
 
-- Dari root, jalankan `npm run test:demo` tanpa emulator lain pada port yang sama. Pemeriksaan integrasi menjalankan Auth, Firestore, Functions, dan Hosting lokal dan menguji izin penerima, fallback lokasi, retry, pembaruan, serta penghentian.
-- Dari `mobile`, jalankan `flutter analyze` dan `flutter test`.
+- Dari root, jalankan `npm run test:demo`. Pemeriksaan memakai emulator loopback terpisah. Pemeriksaan integrasi menjalankan Auth, Firestore, Functions, dan Hosting lokal dan menguji izin penerima, fallback lokasi, retry, pembaruan, serta penghentian.
+- Untuk uji browser, pasang Chromium dengan `npx playwright install chromium`, lalu jalankan `npm run test:ci`.
+- Dari `mobile`, jalankan `flutter pub get --enforce-lockfile`, `flutter analyze`, dan `flutter test`.

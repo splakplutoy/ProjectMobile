@@ -5,3 +5,4 @@
 /.firebase/
 /.emulator-data/
 /ui-debug.log
+/.firebase-test-*.json
