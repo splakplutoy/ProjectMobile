@@ -1,8 +1,8 @@
-function startStudentView(profile, api, rememberAccount) {
+function startStudentView(profile, api, rememberAccount, requireSignIn) {
   const root = document.querySelector('#student');
   const element = (id) => root.querySelector('#student-' + id);
   const listeners = new AbortController();
-  const key = 'campus-safety-sos.student.' + profile.uid;
+  const outbox = studentOutbox(profile.uid);
   const dialog = element('finish-dialog');
   const secureLocation = window.isSecureContext && !!navigator.geolocation;
   const status = {
@@ -22,17 +22,17 @@ function startStudentView(profile, api, rememberAccount) {
   let notice = '';
   let contacts = new Set(profile.contactIds);
   try {
-    const saved = JSON.parse(localStorage.getItem(key));
-    if (saved && /^[a-f0-9]{32}$/.test(saved.id) && Object.hasOwn(status, saved.status)) {
-      incident = saved;
-      if (incident.status === 'locating') incident.status = 'pending';
+    incident = outbox.restore();
+    if (incident?.status === 'locating') {
+      incident.status = 'pending';
+      persist();
     }
   } catch {
     notice = 'Penyimpanan SOS di browser belum tersedia.';
   }
 
   function persist() {
-    localStorage.setItem(key, JSON.stringify(incident));
+    incident = outbox.save(incident);
   }
 
   function distance(from, to) {
@@ -49,6 +49,10 @@ function startStudentView(profile, api, rememberAccount) {
     element('name').textContent = profile.name;
     element('recipients').textContent = contacts.size + ' kontak pribadi · Petugas kampus uji';
     element('send').hidden = !canStart;
+    element('resume').hidden = true;
+    if (canStart) {
+      try { element('resume').hidden = !outbox.pending(incident?.id); } catch { /* Storage may be blocked. */ }
+    }
     element('countdown').hidden = !seconds;
     const secondsLabel = seconds + ' detik';
     if (seconds && element('seconds').textContent !== secondsLabel) {
@@ -97,6 +101,13 @@ function startStudentView(profile, api, rememberAccount) {
 
   async function sync() {
     if (stopped || syncing || !incident || document.hidden) return;
+    try {
+      const latest = outbox.latest(incident);
+      if (latest !== incident) {
+        incident = latest;
+        render();
+      }
+    } catch { /* Keep the in-memory incident when storage is unavailable. */ }
     const phase = incident.status;
     if (phase !== 'pending' && phase !== 'closing' &&
         (phase !== 'active' || Date.now() < nextUpdate || !secureLocation)) return;
@@ -128,7 +139,9 @@ function startStudentView(profile, api, rememberAccount) {
       persist();
       notice = '';
     } catch (error) {
-      if (!stopped) notice = error.status ? error.message : 'Sambungan terputus. Mencoba kembali…';
+      if (stopped) return;
+      if (error.status === 401) requireSignIn();
+      else notice = error.status ? error.message : 'Sambungan terputus. Mencoba kembali…';
     } finally {
       syncing = false;
       if (!stopped) {
@@ -174,6 +187,21 @@ function startStudentView(profile, api, rememberAccount) {
     element(id).addEventListener(type, handler, { signal: listeners.signal });
   }
 
+  on('resume', 'click', () => {
+    try {
+      const saved = outbox.pending(incident?.id);
+      if (!saved) return;
+      incident = saved;
+      if (incident.status === 'locating') incident.status = 'pending';
+      persist();
+      notice = '';
+      render();
+      void sync();
+    } catch {
+      notice = 'SOS tersimpan belum bisa dibuka.';
+      render();
+    }
+  });
   on('send', 'click', () => {
     if (element('send').hidden) return;
     notice = '';
@@ -246,7 +274,9 @@ function startStudentView(profile, api, rememberAccount) {
       feedback.textContent = 'Kontak darurat tersimpan.';
       render();
     } catch (error) {
-      if (!stopped) feedback.textContent = error.status ? error.message : 'Kontak belum tersimpan. Coba lagi.';
+      if (stopped) return;
+      if (error.status === 401) requireSignIn();
+      else feedback.textContent = error.status ? error.message : 'Kontak belum tersimpan. Coba lagi.';
     } finally {
       if (!stopped) button.disabled = false;
     }
@@ -255,6 +285,12 @@ function startStudentView(profile, api, rememberAccount) {
   const timer = setInterval(sync, 5000);
   window.addEventListener('online', sync, { signal: listeners.signal });
   document.addEventListener('visibilitychange', sync, { signal: listeners.signal });
+  window.addEventListener('storage', (event) => {
+    if (event.key?.startsWith(outbox.keyFor(''))) {
+      render();
+      void sync();
+    }
+  }, { signal: listeners.signal });
   render();
   void sync();
   return () => {

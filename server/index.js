@@ -82,7 +82,7 @@ async function identity(req, db, auth) {
   if (!token) throw new ApiError(401, 'Sesi berakhir. Masuk kembali.');
   const profile = await db.collection('profiles').doc(token.uid).get();
   if (!profile.exists) throw new ApiError(403, 'Akun belum terdaftar pada demo.');
-  return profile.data();
+  return { ...profile.data(), uid: token.uid };
 }
 
 async function directory(db) {
@@ -125,7 +125,9 @@ exports.api = onRequest({ region: 'us-central1' }, async (req, res) => {
     }
 
     if (method === 'GET' && path === '/inbox') {
-      if (profile.role === 'student') throw new ApiError(403, 'Gunakan akun penerima.');
+      if (profile.role !== 'contact' && profile.role !== 'campus') {
+        throw new ApiError(403, 'Gunakan akun penerima.');
+      }
       const result = await db.collection('alerts').where('recipientIds', 'array-contains', profile.uid).get();
       const alerts = result.docs.map((doc) => alertView(doc.id, doc.data()));
       alerts.sort((a, b) => Date.parse(b.occurredAt) - Date.parse(a.occurredAt));

@@ -6,6 +6,7 @@ import android.net.Uri
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
 
 class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -13,7 +14,17 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "campus_safety/device")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
-                    "stateDirectory" -> result.success(filesDir.absolutePath)
+                    "stateDirectory" -> {
+                        val name = "campus-safety-demo.json"
+                        val previous = File(filesDir, name)
+                        val current = File(noBackupFilesDir, name)
+                        if (previous.exists() && !current.exists() && !previous.renameTo(current)) {
+                            result.error("migration_failed", "Penyimpanan SOS belum bisa dipindahkan.", null)
+                        } else {
+                            File(filesDir, "$name.tmp").delete()
+                            result.success(noBackupFilesDir.absolutePath)
+                        }
+                    }
                     "openMap" -> {
                         val latitude = call.argument<Number>("latitude")?.toDouble()
                         val longitude = call.argument<Number>("longitude")?.toDouble()

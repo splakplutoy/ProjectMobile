@@ -88,6 +88,14 @@ function signOut() {
   document.title = 'Campus Safety SOS';
 }
 
+function requireSignIn() {
+  const email = account?.email;
+  signOut();
+  if (email) $('#email').value = email;
+  $('#login-status').hidden = false;
+  $('#login-status').textContent = 'Sesi berakhir. Masuk kembali dengan akun yang sama untuk melanjutkan.';
+}
+
 function element(tag, text, className) {
   const node = document.createElement(tag);
   if (text) node.textContent = text;
@@ -156,9 +164,7 @@ async function refresh(owner) {
   } catch (error) {
     if (owner !== generation) return;
     if (error.status === 401) {
-      signOut();
-      $('#login-status').hidden = false;
-      $('#login-status').textContent = 'Sesi berakhir. Masuk kembali.';
+      requireSignIn();
       return;
     }
     connection('Sambungan terputus. Mencoba kembali…', 'offline');
@@ -179,7 +185,7 @@ function showAccount(profile) {
   if (profile.role === 'student') {
     $('#student').hidden = false;
     document.title = 'Permintaan bantuan · Campus Safety';
-    stopStudent = startStudentView(profile, api, rememberAccount);
+    stopStudent = startStudentView(profile, api, rememberAccount, requireSignIn);
     return;
   }
   $('#recipient').textContent = profile.name;

@@ -29,6 +29,7 @@ void main() {
         final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
         final attempts = <String>[];
         var reachable = false;
+        var expired = false;
         var role = 'student';
         Completer<void>? holdCreate;
         final binding =
@@ -53,6 +54,9 @@ void main() {
               response.write(
                 jsonEncode({'token': 'demo', 'refreshToken': 'demo'}),
               );
+            case '/api/session/refresh':
+              response.statusCode = HttpStatus.unauthorized;
+              response.write(jsonEncode({'error': 'Sesi berakhir.'}));
             case '/api/me':
               response.write(jsonEncode({'uid': role, 'role': role}));
             case '/api/inbox':
@@ -67,16 +71,17 @@ void main() {
               attempts.add(path);
               final finishing = path.endsWith('/finish');
               if (!finishing && holdCreate != null) await holdCreate.future;
-              if (!reachable) {
+              if (expired) {
+                response.statusCode = HttpStatus.unauthorized;
+                response.write(jsonEncode({'error': 'Sesi berakhir.'}));
+              } else if (!reachable) {
                 response.statusCode = HttpStatus.serviceUnavailable;
+                response.write(jsonEncode({'error': 'Offline'}));
+              } else {
+                response.write(
+                  jsonEncode({'status': finishing ? 'finished' : 'active'}),
+                );
               }
-              response.write(
-                jsonEncode(
-                  reachable
-                      ? {'status': finishing ? 'finished' : 'active'}
-                      : {'error': 'Offline'},
-                ),
-              );
           }
           await response.close();
         });
@@ -107,9 +112,29 @@ void main() {
           await _waitFor(() => attempts.length >= 2 && !reopened.syncing);
           expect(reopened.status, 'pending');
           expect(reopened.incident!['id'], id);
-          reachable = true;
+          expired = true;
           await reopened.sync();
-          expect(reopened.status, 'active');
+          expect(reopened.reauthenticationRequired, isTrue);
+          expect(reopened.incident!['id'], id);
+
+          final address = '127.0.0.1:${server.port}';
+          role = 'contact';
+          expect(
+            await reopened.signIn(address, 'demo@example.test', 'demo'),
+            isFalse,
+          );
+          expect(reopened.incident!['id'], id);
+          role = 'student';
+          expired = false;
+          reachable = true;
+          expect(
+            await reopened.signIn(address, 'demo@example.test', 'demo'),
+            isTrue,
+          );
+          await _waitFor(
+            () => reopened.status == 'active' && !reopened.syncing,
+          );
+          expect(reopened.reauthenticationRequired, isFalse);
           expect(attempts.toSet(), {'/api/sos/$id'});
           await reopened.finish();
 

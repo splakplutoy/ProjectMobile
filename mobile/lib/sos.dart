@@ -126,6 +126,7 @@ class SosController extends ChangeNotifier with WidgetsBindingObserver {
 
   bool loading = true;
   bool signingIn = false;
+  bool reauthenticationRequired = false;
   bool syncing = false;
   bool _savingFinish = false;
   String? message;
@@ -222,20 +223,30 @@ class SosController extends ChangeNotifier with WidgetsBindingObserver {
       if (!const {'student', 'contact', 'campus'}.contains(user['role'])) {
         throw const ApiFailure(403, 'Peran akun ini tidak didukung.');
       }
-      final storedIncident =
+      final sameSession =
           profile?['uid'] == user['uid'] && next.origin == _api?.origin;
-      _api?.close();
+      if (isStudent &&
+          !canStart &&
+          (!sameSession || user['role'] != 'student')) {
+        throw const ApiFailure(
+          403,
+          'Masuk kembali dengan akun mahasiswa dan alamat yang sama untuk melanjutkan SOS.',
+        );
+      }
+      final previous = (_api, profile, incident, serverInput);
       _api = next;
-      next = null;
-      if (!storedIncident) incident = null;
-      serverInput = _api!.origin.origin;
+      if (!sameSession) incident = null;
+      serverInput = next.origin.origin;
       profile = user;
       try {
         await _persist();
       } catch (_) {
-        profile = null;
+        (_api, profile, incident, serverInput) = previous;
         rethrow;
       }
+      previous.$1?.close();
+      next = null;
+      reauthenticationRequired = false;
       if (isStudent) _startPolling();
       return true;
     } catch (error) {
@@ -270,8 +281,16 @@ class SosController extends ChangeNotifier with WidgetsBindingObserver {
     if (api == null || isStudent) {
       throw const ApiFailure(403, 'Masuk dengan akun penerima.');
     }
-    final data = await api.call('GET', 'inbox');
-    return (data['alerts'] as List).cast<Json>();
+    try {
+      final data = await api.call('GET', 'inbox');
+      return (data['alerts'] as List).cast<Json>();
+    } on ApiFailure catch (error) {
+      if (identical(_api, api)) {
+        _handleRequestError(error);
+        notifyListeners();
+      }
+      rethrow;
+    }
   }
 
   Future<bool> saveContacts(Set<String> ids) async {
@@ -287,7 +306,7 @@ class SosController extends ChangeNotifier with WidgetsBindingObserver {
       await _persist();
       return true;
     } catch (error) {
-      message = _describe(error);
+      _handleRequestError(error);
       return false;
     } finally {
       notifyListeners();
@@ -384,7 +403,12 @@ class SosController extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> sync() async {
     final api = _api;
     final entry = incident;
-    if (!_visible || api == null || entry == null || syncing || _savingFinish) {
+    if (!_visible ||
+        reauthenticationRequired ||
+        api == null ||
+        entry == null ||
+        syncing ||
+        _savingFinish) {
       return;
     }
     final current = status;
@@ -428,7 +452,7 @@ class SosController extends ChangeNotifier with WidgetsBindingObserver {
       await _persist();
       message = null;
     } catch (error) {
-      message = _describe(error);
+      _handleRequestError(error);
     } finally {
       syncing = false;
       notifyListeners();
@@ -463,6 +487,15 @@ class SosController extends ChangeNotifier with WidgetsBindingObserver {
     } catch (_) {
       return null;
     }
+  }
+
+  void _handleRequestError(Object error) {
+    if (error is ApiFailure && error.code == 401) {
+      reauthenticationRequired = true;
+      message = 'Sesi berakhir. Masuk kembali untuk melanjutkan.';
+      return;
+    }
+    message = _describe(error);
   }
 
   String _describe(Object error) {

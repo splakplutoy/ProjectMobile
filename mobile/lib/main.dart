@@ -91,7 +91,9 @@ class _CampusSafetyAppState extends State<CampusSafetyApp> {
               body: Center(child: CircularProgressIndicator()),
             );
           }
-          if (!sos.signedIn) return SignIn(sos: sos);
+          if (!sos.signedIn || sos.reauthenticationRequired) {
+            return SignIn(sos: sos);
+          }
           return sos.isStudent ? SenderHome(sos: sos) : RecipientHome(sos: sos);
         },
       ),
@@ -117,6 +119,9 @@ class _SignInState extends State<SignIn> {
   void initState() {
     super.initState();
     address = TextEditingController(text: widget.sos.serverInput);
+    if (widget.sos.reauthenticationRequired) {
+      email.text = widget.sos.profile?['email'] as String? ?? '';
+    }
   }
 
   @override
