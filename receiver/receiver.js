@@ -7,10 +7,13 @@ let stopStudent = null;
 let timer = null;
 let rendered = '';
 let generation = 0;
+let responseErrorId = null;
+const responding = new Set();
 const timestamp = new Intl.DateTimeFormat('id-ID', {
   dateStyle: 'medium',
   timeStyle: 'medium',
 });
+const relativeTime = new Intl.RelativeTimeFormat('id-ID', { numeric: 'always' });
 
 async function request(path, options, credentials) {
   const headers = {};
@@ -77,6 +80,8 @@ function signOut() {
   refreshTask = null;
   rememberAccount();
   rendered = '';
+  responding.clear();
+  responseFeedback('');
   $('#student').hidden = true;
   $('#inbox').hidden = true;
   $('#signin').hidden = false;
@@ -103,9 +108,56 @@ function element(tag, text, className) {
   return node;
 }
 
-function alertCard(alert) {
+function responseFeedback(text, id = null) {
+  responseErrorId = id;
+  const feedback = $('#response-feedback');
+  feedback.hidden = !text;
+  feedback.textContent = text;
+  feedback.classList.toggle('error', id !== null);
+}
+
+async function respond(id, button) {
+  if (responding.has(id)) return;
+  const owner = generation;
+  responding.add(id);
+  button.setAttribute('aria-disabled', 'true');
+  responseFeedback('');
+  try {
+    await api('/inbox/' + id + '/respond', { method: 'POST' });
+    if (owner === generation) responseFeedback('Tanggapan tercatat.');
+  } catch (error) {
+    if (owner !== generation) return;
+    if (error.status === 401) requireSignIn();
+    else if (document.getElementById(button.id)) {
+      responseFeedback(error.status ? error.message : 'Tanggapan belum tercatat. Coba lagi.', id);
+    }
+  } finally {
+    if (owner === generation) {
+      responding.delete(id);
+      const current = document.getElementById(button.id);
+      current?.removeAttribute('aria-disabled');
+    }
+  }
+}
+
+function updateLocationAges() {
+  const now = Date.now();
+  for (const time of $('#alerts').querySelectorAll('time')) {
+    const seconds = Math.max(0, Math.floor((now - Date.parse(time.dateTime)) / 1000));
+    const [elapsed, unit] = seconds < 60 ? [seconds, 'second']
+      : seconds < 3600 ? [Math.floor(seconds / 60), 'minute']
+      : seconds < 86400 ? [Math.floor(seconds / 3600), 'hour']
+      : [Math.floor(seconds / 86400), 'day'];
+    const label = elapsed === 0 ? 'Baru saja diperbarui' : 'Diperbarui ' + relativeTime.format(-elapsed, unit);
+    if (time.textContent !== label) time.textContent = label;
+  }
+}
+
+function alertCard(alert, canRespond) {
   const finished = alert.status === 'finished';
   const card = element('article', '', 'alert' + (finished ? ' finished' : ''));
+  card.id = 'sos-' + alert.id;
+  card.tabIndex = -1;
   const summary = element('div', '', 'alert-head');
   summary.append(
     element('h2', alert.senderName),
@@ -115,26 +167,42 @@ function alertCard(alert) {
     ' · Masuk ' + timestamp.format(new Date(alert.receivedAt)), 'alert-meta');
   card.append(summary, meta);
   if (alert.senderPhone) card.append(element('p', 'Telepon uji ' + alert.senderPhone, 'alert-meta'));
+  if (alert.respondedAt) {
+    card.append(element('p', 'Petugas kampus mulai menanggapi', 'response-label'));
+  } else if (!finished && canRespond) {
+    const button = element('button', 'Saya tanggapi', 'primary response-action');
+    button.type = 'button';
+    button.id = 'respond-' + alert.id;
+    if (responding.has(alert.id)) button.setAttribute('aria-disabled', 'true');
+    button.addEventListener('click', () => void respond(alert.id, button));
+    card.append(button);
+  }
   const location = element('div', '', 'location');
   const position = alert.location;
   if (!position) {
     location.append(element('p', 'Koordinat belum tersedia.'));
   } else {
     const label = position.latitude.toFixed(5) + ', ' + position.longitude.toFixed(5);
+    const time = element('time', '', 'location-age');
+    time.dateTime = position.observedAt;
+    time.title = timestamp.format(new Date(position.observedAt));
     location.append(
-      element('p', label, 'coords'),
+      time,
       element('p', 'Akurasi sekitar ' + Math.round(position.accuracy) + ' m' +
-        (position.accuracy > 50 ? ' · perkiraan' : '') + ' · Diperbarui ' +
-        timestamp.format(new Date(position.observedAt)), 'alert-meta'),
-      element('p', (position.inCampus ? 'Di dalam' : 'Di luar') +
-        ' area kampus uji · ' + position.distanceToPost + ' m dari pos uji', 'alert-meta'),
+        (position.accuracy > 50 ? ' · perkiraan' : ''), 'alert-meta'),
     );
     const map = element('a', 'Buka di peta', 'map-link');
+    map.id = 'map-' + alert.id;
     map.href = 'https://www.google.com/maps/search/?api=1&query=' +
       encodeURIComponent(position.latitude + ',' + position.longitude);
     map.target = '_blank';
     map.rel = 'noopener noreferrer';
-    location.append(map);
+    location.append(
+      map,
+      element('p', label, 'coords'),
+      element('p', (position.inCampus ? 'Di dalam' : 'Di luar') +
+        ' area kampus uji · ' + position.distanceToPost + ' m dari pos uji', 'alert-meta'),
+    );
   }
   card.append(location);
   return card;
@@ -148,10 +216,10 @@ function connection(text, state) {
 
 async function refresh(owner) {
   try {
-    const { alerts } = await api('/inbox');
+    const { alerts, canRespond } = await api('/inbox');
     if (owner !== generation) return;
     connection('Terhubung ke backend demo', 'online');
-    const canonical = JSON.stringify(alerts);
+    const canonical = JSON.stringify({ alerts, canRespond });
     if (canonical === rendered) return;
     rendered = canonical;
     const active = alerts.filter((alert) => alert.status === 'active');
@@ -159,8 +227,16 @@ async function refresh(owner) {
     $('#live-count').textContent = active.length + ' SOS aktif';
     document.title = active.length ? '(' + active.length + ') SOS aktif · Campus Safety'
       : 'Penerima SOS · Campus Safety';
-    $('#alerts').replaceChildren(...(alerts.length ? [...active, ...history].map(alertCard)
+    const focused = document.activeElement;
+    const focusedCard = focused?.closest('#alerts article');
+    $('#alerts').replaceChildren(...(alerts.length
+      ? [...active, ...history].map((alert) => alertCard(alert, canRespond))
       : [element('p', 'Belum ada SOS untuk akun ini.', 'empty')]));
+    if (focusedCard) {
+      const target = document.getElementById(focused.id) ?? document.getElementById(focusedCard.id);
+      target?.focus({ preventScroll: true });
+    }
+    if (responseErrorId && !document.getElementById('respond-' + responseErrorId)) responseFeedback('');
   } catch (error) {
     if (owner !== generation) return;
     if (error.status === 401 || error.status === 403) {
@@ -169,7 +245,10 @@ async function refresh(owner) {
     }
     connection('Sambungan terputus. Mencoba kembali…', 'offline');
   } finally {
-    if (owner === generation) timer = setTimeout(() => refresh(owner), 2000);
+    if (owner === generation) {
+      updateLocationAges();
+      timer = setTimeout(() => refresh(owner), 2000);
+    }
   }
 }
 

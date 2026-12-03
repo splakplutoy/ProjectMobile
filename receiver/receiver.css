@@ -43,7 +43,7 @@ input {
   margin-bottom: .35rem;
 }
 button, .map-link { min-height: 2.75rem; padding: .5rem .85rem; border-radius: .45rem; font-weight: 650; cursor: pointer; }
-button:disabled { opacity: .6; cursor: wait; }
+button:disabled, button[aria-disabled="true"] { opacity: .6; cursor: wait; }
 .primary { border: 1px solid var(--ink); color: white; background: var(--ink); }
 .quiet { border: 1px solid var(--line); color: var(--ink); background: white; }
 :focus-visible { outline: 3px solid #0c689c; outline-offset: 3px; }
@@ -63,7 +63,12 @@ button:disabled { opacity: .6; cursor: wait; }
 .alert-state { font-size: .92rem; font-weight: 750; color: var(--signal); }
 .finished .alert-state { color: var(--safe); }
 .alert-meta { font-size: .90rem; margin-top: .22rem; }
+.response-action, .response-label { margin-top: .65rem; }
+.response-label { color: var(--safe); font-weight: 650; }
+.response-feedback { margin-bottom: .7rem; }
 .location { margin-top: .8rem; border-top: 1px solid var(--line); padding-top: .65rem; }
+.location-age { font-size: 1.1rem; font-weight: 700; }
+.location .coords { color: var(--muted); font-size: .90rem; font-weight: 400; margin-top: .65rem; }
 .coords { font-variant-numeric: tabular-nums; font-weight: 680; color: var(--ink); }
 .map-link { color: var(--ink); display: inline-flex; align-items: center; margin-top: .65rem; border: 1px solid var(--line); }
 @media (min-width: 48rem) {

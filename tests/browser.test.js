@@ -37,10 +37,13 @@ test('web roles and SOS recovery through the Firebase emulators', { timeout: 145
   await page.getByText('Pengiriman SOS dibatalkan.', { exact: true }).waitFor();
 
   let transport = 'offline';
+  let statusReadFails = false;
   await page.route('**/api/sos/**', async (route) => {
     if (transport === 'offline') await route.abort('internetdisconnected');
     else if (transport === 'expired') {
       await route.fulfill({ status: 401, json: { error: 'Sesi berakhir.' } });
+    } else if (statusReadFails && route.request().method() === 'GET') {
+      await route.fulfill({ status: 503, json: { error: 'Status belum tersedia.' } });
     } else {
       await route.continue();
     }
@@ -62,16 +65,73 @@ test('web roles and SOS recovery through the Firebase emulators', { timeout: 145
   await page.getByRole('heading', { name: 'SOS aktif', exact: true }).waitFor();
   assert.equal(await selected(page), id);
 
+  statusReadFails = true;
   await context.setGeolocation({ latitude: -7.961, longitude: 112.6181, accuracy: 8 });
   await page.getByText('-7.96100, 112.61810', { exact: true }).waitFor();
+  statusReadFails = false;
+  const recipientContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const contact = await recipientContext.newPage();
+  await contact.goto(origin);
+  await signIn(contact, 'kontak', 'Kotak masuk SOS');
+  await contact.getByText('SOS aktif', { exact: true }).waitFor();
+  assert.equal(await contact.getByRole('button', { name: 'Saya tanggapi' }).count(), 0);
+  await contact.close();
+  const operator = await recipientContext.newPage();
+  await operator.goto(origin);
+  await signIn(operator, 'petugas', 'Kotak masuk SOS');
+  const alert = operator.locator('article').filter({
+    has: operator.getByText('-7.96100, 112.61810', { exact: true }),
+  });
+  await alert.getByText('Akurasi sekitar 8 m', { exact: true }).waitFor();
+  assert.match(await alert.locator('.location-age').innerText(), /diperbarui/i);
+  await alert.getByRole('link', { name: 'Buka di peta' }).waitFor();
+  const respond = alert.getByRole('button', { name: 'Saya tanggapi' });
+  const inboxRoute = '**/api/inbox';
+  await operator.route(inboxRoute, (route) =>
+    route.fulfill({ status: 503, json: { error: 'Kotak masuk belum tersedia.' } }));
+  await operator.route('**/api/inbox/*/respond', async (route) => {
+    const result = await route.fetch();
+    assert.equal(result.status(), 200);
+    await route.abort('connectionreset');
+  });
+  await respond.press('Enter');
+  const missingReceipt = operator.getByText('Tanggapan belum tercatat. Coba lagi.', { exact: true });
+  await missingReceipt.waitFor();
+  await operator.unroute(inboxRoute);
+  await alert.getByText('Petugas kampus mulai menanggapi', { exact: true }).waitFor();
+  await missingReceipt.waitFor({ state: 'hidden' });
+  assert.equal(await alert.evaluate((card) => card === document.activeElement), true);
+  await page.bringToFront();
+  await page.getByText('Petugas kampus mulai menanggapi', { exact: true }).waitFor();
+  transport = 'offline';
+  await page.reload();
+  await page.getByText('Petugas kampus mulai menanggapi', { exact: true }).waitFor();
+  transport = 'online';
   const mirror = await context.newPage();
   await mirror.goto(origin);
   await signIn(mirror, 'mahasiswa', 'Permintaan bantuan');
   await mirror.getByRole('heading', { name: 'SOS aktif', exact: true }).waitFor();
   await mirror.evaluate(() => Object.defineProperty(document, 'hidden', { configurable: true, value: true }));
-  await page.getByRole('button', { name: 'Akhiri SOS', exact: true }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Akhiri SOS', exact: true }).click();
-  await page.getByRole('heading', { name: 'SOS selesai', exact: true }).waitFor();
+  const bufferedRead = Promise.withResolvers();
+  const readGate = Promise.withResolvers();
+  await page.route('**/api/sos/' + id, async (route) => {
+    if (route.request().method() === 'GET') {
+      bufferedRead.resolve();
+      await readGate.promise;
+    }
+    await route.fallback();
+  });
+  try {
+    await bufferedRead.promise;
+    await page.getByRole('button', { name: 'Akhiri SOS', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Akhiri SOS', exact: true }).click();
+    await page.getByRole('heading', { name: 'SOS selesai', exact: true }).waitFor({ timeout: 6000 });
+  } finally {
+    readGate.resolve();
+  }
+  await alert.getByText('SOS selesai', { exact: true }).waitFor();
+  assert.equal(await respond.count(), 0);
+  await recipientContext.close();
 
   const auth = await page.request.post(origin + '/api/session', {
     data: { email: 'petugas@example.test', password },

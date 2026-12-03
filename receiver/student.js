@@ -17,6 +17,7 @@ function startStudentView(profile, api, rememberAccount, requireSignIn) {
   let countdown = null;
   let seconds = 0;
   let syncing = false;
+  let readingStatus = false;
   let stopped = false;
   let nextUpdate = 0;
   let notice = '';
@@ -60,8 +61,14 @@ function startStudentView(profile, api, rememberAccount, requireSignIn) {
     }
     element('finish').hidden = phase !== 'active' && phase !== 'pending';
     element('logout').disabled = !canStart;
-    element('status').textContent = status[phase][0];
-    element('status-detail').textContent = status[phase][1];
+    const title = status[phase][0];
+    if (element('status').textContent !== title) element('status').textContent = title;
+    const detail = phase === 'active' && incident.respondedAt
+      ? 'Petugas kampus mulai menanggapi'
+      : status[phase][1];
+    if (element('status-detail').textContent !== detail) {
+      element('status-detail').textContent = detail;
+    }
     element('notice').textContent = notice;
     element('notice').hidden = !notice;
     element('location-help').hidden = secureLocation;
@@ -104,6 +111,7 @@ function startStudentView(profile, api, rememberAccount, requireSignIn) {
     try {
       const latest = outbox.latest(incident);
       const changed = latest.status !== incident.status ||
+        latest.respondedAt !== incident.respondedAt ||
         latest.location?.observedAt !== incident.location?.observedAt;
       incident = latest;
       if (changed) render();
@@ -120,6 +128,49 @@ function startStudentView(profile, api, rememberAccount, requireSignIn) {
     return { ...entry, status: result.status };
   }
 
+  function isActiveIncident(id) {
+    return !stopped && incident?.id === id && incident.status === 'active';
+  }
+
+  function receiveActiveState(id, result, location) {
+    if (stopped) return;
+    refreshStored();
+    if (!isActiveIncident(id)) return;
+    const previousResponse = incident.respondedAt;
+    const respondedAt = result.respondedAt ?? previousResponse;
+    if (!location && result.status === 'active' && respondedAt === previousResponse) return;
+    if (location && result.status === 'active') incident.location = location;
+    incident.status = result.status;
+    incident.respondedAt = respondedAt;
+    try {
+      persist();
+    } catch (error) {
+      incident.respondedAt = previousResponse;
+      throw error;
+    }
+  }
+
+  function syncError(error) {
+    if (error.status === 401) requireSignIn();
+    else notice = error.status ? error.message : 'Sambungan terputus. Mencoba kembali…';
+  }
+
+  async function readActiveState(id) {
+    if (readingStatus) return;
+    readingStatus = true;
+    try {
+      const result = await api('/sos/' + id);
+      if (!isActiveIncident(id)) return;
+      receiveActiveState(id, result);
+      notice = '';
+    } catch (error) {
+      if (isActiveIncident(id)) syncError(error);
+    } finally {
+      readingStatus = false;
+      if (!stopped) render();
+    }
+  }
+
   async function sync() {
     if (stopped || syncing) return;
     refreshStored();
@@ -133,7 +184,10 @@ function startStudentView(profile, api, rememberAccount, requireSignIn) {
     } catch { /* The open incident can still use its in-memory copy. */ }
     const sendCurrent = phase === 'pending' || phase === 'closing';
     const updateLocation = phase === 'active' && Date.now() >= nextUpdate && secureLocation;
-    if (!sendCurrent && !queued.length && !updateLocation) return;
+    if (!sendCurrent && !queued.length && !updateLocation) {
+      if (phase === 'active') void readActiveState(incident.id);
+      return;
+    }
     syncing = true;
     let deliveryError = '';
     async function deliver(entry) {
@@ -166,25 +220,27 @@ function startStudentView(profile, api, rememberAccount, requireSignIn) {
           incident = outbox.save(saved);
         }
       }
-      if (updateLocation && incident.status === 'active' && !document.hidden) {
-        nextUpdate = Date.now() + 15000;
-        const location = await getLocation();
-        if (stopped) return;
-        refreshStored();
-        if (!location || document.hidden || incident.status !== phase) return;
-        const result = await api('/sos/' + incident.id + '/location', {
-          method: 'POST', body: { location },
-        });
-        if (stopped || incident.status !== phase) return;
-        incident.location = location;
-        incident.status = result.status;
-        persist();
+      if (phase === 'active' && incident.status === 'active' && !document.hidden) {
+        const id = incident.id;
+        let location = null;
+        if (updateLocation) {
+          nextUpdate = Date.now() + 15000;
+          location = await getLocation();
+          if (stopped || document.hidden) return;
+          refreshStored();
+          if (!isActiveIncident(id)) return;
+        }
+        if (location) {
+          const result = await api('/sos/' + id + '/location', { method: 'POST', body: { location } });
+          receiveActiveState(id, result, location);
+        } else {
+          void readActiveState(id);
+        }
       }
       notice = deliveryError;
     } catch (error) {
       if (stopped) return;
-      if (error.status === 401) requireSignIn();
-      else notice = error.status ? error.message : 'Sambungan terputus. Mencoba kembali…';
+      syncError(error);
     } finally {
       syncing = false;
       if (!stopped) {
