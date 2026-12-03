@@ -16,7 +16,10 @@ class _RecipientHomeState extends State<RecipientHome>
   bool _loading = true;
   bool _reading = false;
   bool _visible = true;
+  bool _canRespond = false;
   String? _error;
+  ({String id, String text})? _responseError;
+  final Set<String> _responding = {};
 
   @override
   void initState() {
@@ -27,13 +30,18 @@ class _RecipientHomeState extends State<RecipientHome>
   }
 
   Future<void> _load() async {
-    if (!_visible || _reading) return;
+    if (!mounted || !_visible || _reading) return;
     _reading = true;
     try {
-      final alerts = await widget.sos.readInbox();
+      final inbox = await widget.sos.readInbox();
       if (!mounted) return;
       setState(() {
-        _alerts = alerts;
+        _alerts = inbox.alerts;
+        _canRespond = inbox.canRespond;
+        if (_responseError case final error?
+            when !_isResponseAvailable(error.id)) {
+          _responseError = null;
+        }
         _error = null;
         _loading = false;
       });
@@ -47,6 +55,39 @@ class _RecipientHomeState extends State<RecipientHome>
       });
     } finally {
       _reading = false;
+    }
+  }
+
+  bool _isResponseAvailable(String id) =>
+      _canRespond &&
+      _alerts.any(
+        (alert) =>
+            alert['id'] == id &&
+            alert['status'] == 'active' &&
+            alert['respondedAt'] == null,
+      );
+
+  Future<void> _respond(String id) async {
+    if (!_isResponseAvailable(id) || _responding.contains(id)) return;
+    setState(() {
+      _responding.add(id);
+      _responseError = null;
+    });
+    try {
+      await widget.sos.respond(id);
+      await _load();
+    } catch (error) {
+      if (!mounted || !_isResponseAvailable(id)) return;
+      setState(() {
+        _responseError = (
+          id: id,
+          text: error is ApiFailure
+              ? error.message
+              : 'Tanggapan belum tercatat. Coba lagi.',
+        );
+      });
+    } finally {
+      if (mounted) setState(() => _responding.remove(id));
     }
   }
 
@@ -110,6 +151,8 @@ class _RecipientHomeState extends State<RecipientHome>
                   ),
                   if (_loading) const LinearProgressIndicator(),
                   if (_error != null) Notice(_error!, color: signal),
+                  if (_responseError case final error?)
+                    Notice(error.text, color: signal),
                   if (!_loading && _error == null) ...[
                     const SizedBox(height: 6),
                     Text(
@@ -130,7 +173,13 @@ class _RecipientHomeState extends State<RecipientHome>
                     Padding(
                       key: ValueKey(alert['id']),
                       padding: const EdgeInsets.only(bottom: 12),
-                      child: _ReceivedSos(alert: alert),
+                      child: _ReceivedSos(
+                        alert: alert,
+                        canRespond: _canRespond,
+                        onRespond: _responding.contains(alert['id'])
+                            ? null
+                            : () => _respond(alert['id'] as String),
+                      ),
                     ),
                 ],
               ),
@@ -143,15 +192,35 @@ class _RecipientHomeState extends State<RecipientHome>
 }
 
 class _ReceivedSos extends StatelessWidget {
-  const _ReceivedSos({required this.alert});
+  const _ReceivedSos({
+    required this.alert,
+    required this.canRespond,
+    required this.onRespond,
+  });
 
   final Json alert;
+  final bool canRespond;
+  final VoidCallback? onRespond;
 
   String _time(BuildContext context, Object? value) {
     final date = DateTime.tryParse(value as String? ?? '')?.toLocal();
     if (date == null) return 'Waktu belum tersedia';
     final local = MaterialLocalizations.of(context);
     return '${local.formatMediumDate(date)} · ${TimeOfDay.fromDateTime(date).format(context)}';
+  }
+
+  String _locationAge(Object? value) {
+    final observed = DateTime.tryParse(value as String? ?? '');
+    if (observed == null) return 'Waktu lokasi belum tersedia';
+    final age = DateTime.now().difference(observed);
+    if (age.inSeconds <= 0) return 'Baru saja diperbarui';
+    final elapsed = switch (age) {
+      Duration(inDays: final days) when days > 0 => '$days hari',
+      Duration(inHours: final hours) when hours > 0 => '$hours jam',
+      Duration(inMinutes: final minutes) when minutes > 0 => '$minutes menit',
+      _ => '${age.inSeconds} detik',
+    };
+    return 'Diperbarui $elapsed lalu';
   }
 
   @override
@@ -176,32 +245,43 @@ class _ReceivedSos extends StatelessWidget {
         ),
         if (alert['senderPhone'] case final String phone)
           Text('Telepon uji $phone'),
+        if (alert['respondedAt'] != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Semantics(
+              liveRegion: true,
+              child: const Text(
+                'Petugas kampus mulai menanggapi',
+                style: TextStyle(color: pine, fontWeight: FontWeight.w700),
+              ),
+            ),
+          )
+        else if (active && canRespond)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: FilledButton(
+                onPressed: onRespond,
+                child: const Text('Saya tanggapi'),
+              ),
+            ),
+          ),
         const Divider(height: 22),
         if (location == null)
           const Text('Koordinat belum tersedia.')
         else ...[
-          Text(
-            '${(location['latitude'] as num).toStringAsFixed(5)}, '
-            '${(location['longitude'] as num).toStringAsFixed(5)}',
-            style: const TextStyle(fontWeight: FontWeight.w700),
+          Tooltip(
+            message: _time(context, location['observedAt']),
+            child: Text(
+              _locationAge(location['observedAt']),
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
           ),
           Text(
             'Akurasi sekitar ${(location['accuracy'] as num).round()} m',
             style: const TextStyle(color: muted),
           ),
-          Text(
-            'Diperbarui ${_time(context, location['observedAt'])}',
-            style: const TextStyle(color: muted),
-          ),
-          if (location['inCampus'] case final bool inside)
-            Text(
-              inside ? 'Di dalam area kampus uji' : 'Di luar area kampus uji',
-            ),
-          if (location['distanceToPost'] case final num distance)
-            Text(
-              '${distance.round()} m dari pos uji',
-              style: const TextStyle(color: muted),
-            ),
           const SizedBox(height: 8),
           Align(
             alignment: Alignment.centerLeft,
@@ -229,6 +309,21 @@ class _ReceivedSos extends StatelessWidget {
               child: const Text('Buka di peta'),
             ),
           ),
+          const SizedBox(height: 8),
+          Text(
+            '${(location['latitude'] as num).toStringAsFixed(5)}, '
+            '${(location['longitude'] as num).toStringAsFixed(5)}',
+            style: const TextStyle(color: muted),
+          ),
+          if (location['inCampus'] case final bool inside)
+            Text(
+              inside ? 'Di dalam area kampus uji' : 'Di luar area kampus uji',
+            ),
+          if (location['distanceToPost'] case final num distance)
+            Text(
+              '${distance.round()} m dari pos uji',
+              style: const TextStyle(color: muted),
+            ),
         ],
       ],
     );

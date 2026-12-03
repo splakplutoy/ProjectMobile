@@ -95,8 +95,13 @@ function alertView(id, data) {
     id, status: data.status, senderName: data.senderName,
     senderPhone: data.senderPhone, occurredAt: data.occurredAt,
     receivedAt: data.receivedAt, finishedAt: data.finishedAt ?? null,
+    respondedAt: data.respondedAt ?? null,
     location: data.location ?? null,
   };
+}
+
+function senderState(data) {
+  return { status: data.status, respondedAt: data.respondedAt ?? null };
 }
 
 exports.api = onRequest({ region: 'us-central1' }, async (req, res) => {
@@ -131,7 +136,26 @@ exports.api = onRequest({ region: 'us-central1' }, async (req, res) => {
       const result = await db.collection('alerts').where('recipientIds', 'array-contains', profile.uid).get();
       const alerts = result.docs.map((doc) => alertView(doc.id, doc.data()));
       alerts.sort((a, b) => Date.parse(b.occurredAt) - Date.parse(a.occurredAt));
-      res.json({ alerts });
+      res.json({ alerts, canRespond: profile.role === 'campus' });
+      return;
+    }
+
+    const responseRoute = /^\/inbox\/([\w-]{1,128}_[a-f0-9]{32})\/respond$/u.exec(path);
+    if (method === 'POST' && responseRoute) {
+      if (profile.role !== 'campus') throw new ApiError(403, 'Gunakan akun petugas kampus.');
+      const reference = db.collection('alerts').doc(responseRoute[1]);
+      const outcome = await db.runTransaction(async (transaction) => {
+        const current = (await transaction.get(reference)).data();
+        if (!current?.recipientIds?.includes(profile.uid)) {
+          throw new ApiError(404, 'SOS tidak ditemukan di kotak masuk.');
+        }
+        if (current.status !== 'active') throw new ApiError(409, 'SOS sudah selesai.');
+        if (current.respondedAt) return { respondedAt: current.respondedAt };
+        const respondedAt = new Date().toISOString();
+        transaction.update(reference, { respondedAt });
+        return { respondedAt };
+      });
+      res.json(outcome);
       return;
     }
 
@@ -148,9 +172,16 @@ exports.api = onRequest({ region: 'us-central1' }, async (req, res) => {
     }
 
     const match = /^\/sos\/([a-f0-9]{32})(?:\/(location|finish))?$/u.exec(path);
-    if (method !== 'POST' || !match) throw new ApiError(404, 'Halaman tidak ditemukan.');
+    if (!match) throw new ApiError(404, 'Halaman tidak ditemukan.');
     const [, id, action] = match;
     const reference = db.collection('alerts').doc(profile.uid + '_' + id);
+    if (method === 'GET' && !action) {
+      const current = (await reference.get()).data();
+      if (!current) throw new ApiError(404, 'SOS belum tersimpan.');
+      res.json(senderState(current));
+      return;
+    }
+    if (method !== 'POST') throw new ApiError(404, 'Halaman tidak ditemukan.');
     const outcome = await db.runTransaction(async (transaction) => {
       const snapshot = await transaction.get(reference);
       const current = snapshot.data();
@@ -165,13 +196,13 @@ exports.api = onRequest({ region: 'us-central1' }, async (req, res) => {
       }
       if (action === 'location') {
         if (!current) throw new ApiError(404, 'SOS belum tersimpan.');
-        if (current.status === 'finished') return { status: 'finished' };
+        if (current.status === 'finished') return senderState(current);
         const location = capture(body.location);
         if (!location) throw new ApiError(400, 'Lokasi belum tersedia.');
         if (!current.location || location.observedAt > current.location.observedAt) {
           transaction.update(reference, { location });
         }
-        return { status: 'active' };
+        return senderState(current);
       }
       if (current) return { status: current.status };
       transaction.create(reference, {

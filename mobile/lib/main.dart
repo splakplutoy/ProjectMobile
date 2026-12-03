@@ -333,7 +333,9 @@ class Dashboard extends StatelessWidget {
       ),
       'active' => (
         'SOS aktif',
-        'Server sudah menyimpan SOS untuk penerima yang dipilih.',
+        sos.hasResponse
+            ? 'Petugas kampus mulai menanggapi'
+            : 'Server sudah menyimpan SOS untuk penerima yang dipilih.',
         pine,
         Icons.check_circle_outline,
       ),
@@ -446,7 +448,7 @@ class Dashboard extends StatelessWidget {
             color: color,
             children: [
               Text(help, style: const TextStyle(color: muted)),
-              if (sos.syncing) ...[
+              if (sos.syncing && sos.status != 'active') ...[
                 const SizedBox(height: 12),
                 const LinearProgressIndicator(),
               ],

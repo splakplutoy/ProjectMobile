@@ -21,10 +21,12 @@ function studentOutbox(uid) {
 
   function prefer(entry, stored) {
     if (!stored) return entry;
-    if (phases.indexOf(stored.status) > phases.indexOf(entry.status)) return stored;
-    if (entry.status === stored.status &&
-        (stored.location?.observedAt ?? '') > (entry.location?.observedAt ?? '')) return stored;
-    return entry;
+    const useStored = phases.indexOf(stored.status) > phases.indexOf(entry.status) ||
+      (entry.status === stored.status &&
+        (stored.location?.observedAt ?? '') > (entry.location?.observedAt ?? ''));
+    const latestEntry = useStored ? stored : entry;
+    const respondedAt = latestEntry.respondedAt ?? (useStored ? entry.respondedAt : stored.respondedAt);
+    return respondedAt && !latestEntry.respondedAt ? { ...latestEntry, respondedAt } : latestEntry;
   }
 
   function latest(entry) {
