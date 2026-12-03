@@ -1,0 +1,465 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math' as math;
+
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:geolocator/geolocator.dart';
+
+typedef Json = Map<String, dynamic>;
+
+const suggestedServer = String.fromEnvironment(
+  'DEMO_SERVER',
+  defaultValue: 'http://10.0.2.2:5000',
+);
+
+Uri demoServer(String input) {
+  final text = input.trim();
+  final uri = Uri.tryParse(text.contains('://') ? text : 'http://$text');
+  final ip = uri == null ? null : InternetAddress.tryParse(uri.host);
+  final bytes = ip?.rawAddress;
+  final direct =
+      bytes != null &&
+      bytes.length == 4 &&
+      (bytes[0] == 127 ||
+          bytes[0] == 10 ||
+          (bytes[0] == 192 && bytes[1] == 168) ||
+          (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31));
+  if (uri == null ||
+      (!direct && uri.host != 'localhost') ||
+      uri.scheme != 'http' ||
+      uri.userInfo.isNotEmpty ||
+      uri.hasQuery ||
+      uri.hasFragment ||
+      (uri.path.isNotEmpty && uri.path != '/')) {
+    throw const FormatException(
+      'Masukkan alamat IPv4 lokal laptop, misalnya 192.168.1.10:5000.',
+    );
+  }
+  return uri.replace(port: uri.hasPort ? uri.port : 5000, path: '/');
+}
+
+double haversine(Json first, Json second) {
+  double radians(num degrees) => degrees * math.pi / 180;
+  final aLat = first['latitude'] as num;
+  final bLat = second['latitude'] as num;
+  final deltaLat = radians(bLat - aLat);
+  final deltaLon = radians(
+    (second['longitude'] as num) - (first['longitude'] as num),
+  );
+  final a =
+      math.pow(math.sin(deltaLat / 2), 2) +
+      math.cos(radians(aLat)) *
+          math.cos(radians(bLat)) *
+          math.pow(math.sin(deltaLon / 2), 2);
+  return 2 * 6371000 * math.asin(math.sqrt(a.clamp(0, 1)));
+}
+
+class ApiFailure implements Exception {
+  const ApiFailure(this.code, this.message);
+  final int code;
+  final String message;
+}
+
+class DemoApi {
+  DemoApi(this.origin, [this.session]);
+  final Uri origin;
+  Json? session;
+  final _http = HttpClient()..connectionTimeout = const Duration(seconds: 3);
+
+  Future<Json> call(
+    String method,
+    String route, {
+    Json? body,
+    bool renew = true,
+  }) async {
+    final request = await _http.openUrl(method, origin.resolve('/api/$route'));
+    final token = session?['token'] as String?;
+    if (token != null) {
+      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+    }
+    if (body != null) {
+      request.headers.contentType = ContentType.json;
+      request.write(jsonEncode(body));
+    }
+    final response = await request.close().timeout(const Duration(seconds: 5));
+    final payload = await response
+        .transform(utf8.decoder)
+        .join()
+        .timeout(const Duration(seconds: 5));
+    if (response.statusCode == 401 &&
+        renew &&
+        session?['refreshToken'] is String) {
+      session = await call(
+        'POST',
+        'session/refresh',
+        body: {'refreshToken': session!['refreshToken']},
+        renew: false,
+      );
+      return call(method, route, body: body, renew: false);
+    }
+    final data = jsonDecode(payload) as Json;
+    if (response.statusCode >= 400) {
+      throw ApiFailure(
+        response.statusCode,
+        data['error'] as String? ?? 'Backend demo belum siap.',
+      );
+    }
+    return data;
+  }
+
+  void close() => _http.close(force: true);
+}
+
+class SosController extends ChangeNotifier with WidgetsBindingObserver {
+  static const _storage = MethodChannel('campus_safety/device');
+
+  bool loading = true;
+  bool signingIn = false;
+  bool syncing = false;
+  String? message;
+  String serverInput = suggestedServer;
+  Json? profile;
+  Json? incident;
+  int seconds = 0;
+  DemoApi? _api;
+  File? _file;
+  Timer? _clock;
+  Timer? _poll;
+  Future<void> _write = Future.value();
+  bool _visible = true;
+  DateTime _nextPosition = DateTime.now();
+
+  bool get signedIn => profile != null;
+  String get status => incident?['status'] as String? ?? 'idle';
+  Json? get location => incident?['location'] as Json?;
+  bool get canStart =>
+      seconds == 0 && !syncing && (status == 'idle' || status == 'finished');
+  bool get canEnd => !syncing && (status == 'pending' || status == 'active');
+  final Set<String> _retryStatuses = {'pending', 'closing'};
+
+  Future<void> initialize() async {
+    WidgetsBinding.instance.addObserver(this);
+    try {
+      final directory = await _storage.invokeMethod<String>('stateDirectory');
+      if (directory == null) {
+        throw const FileSystemException('Folder aplikasi tidak tersedia.');
+      }
+      _file = File('$directory/campus-safety-demo.json');
+      if (await _file!.exists()) {
+        final state = jsonDecode(await _file!.readAsString()) as Json;
+        serverInput = state['server'] as String? ?? suggestedServer;
+        profile = state['profile'] as Json?;
+        incident = state['incident'] as Json?;
+        if (status == 'locating') incident!['status'] = 'pending';
+        if (profile != null && state['session'] is Json) {
+          _api = DemoApi(demoServer(serverInput), state['session'] as Json);
+        } else {
+          profile = null;
+        }
+      }
+    } catch (_) {
+      profile = null;
+      incident = null;
+      message = 'Data demo di perangkat tidak bisa dibuka. Masuk kembali.';
+    } finally {
+      loading = false;
+      notifyListeners();
+      if (signedIn) _startPolling();
+    }
+  }
+
+  Future<void> _persist() {
+    final file = _file;
+    if (file == null) {
+      return Future.error(
+        const FileSystemException('Penyimpanan belum tersedia.'),
+      );
+    }
+    final snapshot = jsonEncode({
+      'server': serverInput,
+      'session': _api?.session,
+      'profile': profile,
+      'incident': incident,
+    });
+    _write = _write.catchError((Object _) {}).then((_) async {
+      final temporary = File('${file.path}.tmp');
+      await temporary.writeAsString(snapshot, flush: true);
+      await temporary.rename(file.path);
+    });
+    return _write;
+  }
+
+  Future<bool> signIn(String address, String email, String password) async {
+    if (signingIn) return false;
+    signingIn = true;
+    message = null;
+    notifyListeners();
+    DemoApi? next;
+    try {
+      next = DemoApi(demoServer(address));
+      next.session = await next.call(
+        'POST',
+        'session',
+        body: {'email': email.trim(), 'password': password},
+      );
+      final user = await next.call('GET', 'me');
+      if (user['role'] != 'student') {
+        throw const ApiFailure(
+          403,
+          'Gunakan akun mahasiswa pada aplikasi ini.',
+        );
+      }
+      final storedIncident =
+          profile?['uid'] == user['uid'] && next.origin == _api?.origin;
+      _api?.close();
+      _api = next;
+      next = null;
+      if (!storedIncident) incident = null;
+      serverInput = _api!.origin.origin;
+      profile = user;
+      try {
+        await _persist();
+      } catch (_) {
+        profile = null;
+        rethrow;
+      }
+      _startPolling();
+      return true;
+    } catch (error) {
+      message = _describe(error);
+      return false;
+    } finally {
+      next?.close();
+      signingIn = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> signOut() async {
+    if (!canStart) return;
+    _poll?.cancel();
+    _api?.close();
+    _api = null;
+    profile = null;
+    incident = null;
+    message = null;
+    try {
+      await _persist();
+    } catch (error) {
+      message = _describe(error);
+    } finally {
+      notifyListeners();
+    }
+  }
+
+  Future<bool> saveContacts(Set<String> ids) async {
+    final api = _api;
+    if (api == null) return false;
+    try {
+      final result = await api.call(
+        'PUT',
+        'contacts',
+        body: {'ids': ids.toList()},
+      );
+      profile?['contactIds'] = result['contactIds'];
+      await _persist();
+      return true;
+    } catch (error) {
+      message = _describe(error);
+      return false;
+    } finally {
+      notifyListeners();
+    }
+  }
+
+  void startCountdown() {
+    if (!signedIn || !canStart) return;
+    message = null;
+    seconds = 5;
+    notifyListeners();
+    _clock = Timer.periodic(const Duration(seconds: 1), (timer) {
+      seconds -= 1;
+      if (seconds == 0) {
+        timer.cancel();
+        unawaited(_prepareIncident());
+      } else {
+        notifyListeners();
+      }
+    });
+  }
+
+  void cancelCountdown() {
+    if (seconds == 0) return;
+    _clock?.cancel();
+    seconds = 0;
+    message = 'Pengiriman SOS dibatalkan.';
+    notifyListeners();
+  }
+
+  Future<void> _prepareIncident() async {
+    final random = math.Random.secure();
+    final id = List.generate(
+      16,
+      (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ).join();
+    incident = {
+      'id': id,
+      'status': 'locating',
+      'occurredAt': DateTime.now().toUtc().toIso8601String(),
+      'location': null,
+    };
+    notifyListeners();
+    try {
+      await _persist();
+    } catch (error) {
+      incident = null;
+      message = _describe(error);
+      notifyListeners();
+      return;
+    }
+    incident!['location'] = await _position(askPermission: true);
+    incident!['status'] = 'pending';
+    try {
+      await _persist();
+    } catch (error) {
+      // The initial SOS is already durable. It can still be sent without location.
+      incident!['location'] = null;
+      message = _describe(error);
+    }
+    notifyListeners();
+    await sync();
+  }
+
+  Future<void> finish() async {
+    if (!canEnd) return;
+    final previous = status;
+    incident!['status'] = 'closing';
+    message = null;
+    notifyListeners();
+    try {
+      await _persist();
+    } catch (error) {
+      incident!['status'] = previous;
+      message = _describe(error);
+      notifyListeners();
+      return;
+    }
+    await sync();
+  }
+
+  void _startPolling() {
+    _poll?.cancel();
+    _poll = Timer.periodic(
+      const Duration(seconds: 5),
+      (_) => unawaited(sync()),
+    );
+    unawaited(sync());
+  }
+
+  Future<void> sync() async {
+    final api = _api;
+    final entry = incident;
+    if (!_visible || api == null || entry == null || syncing) return;
+    final current = status;
+    final shouldUpdate =
+        current == 'active' && DateTime.now().isAfter(_nextPosition);
+    if (!_retryStatuses.contains(current) && !shouldUpdate) return;
+    syncing = true;
+    notifyListeners();
+    final route = 'sos/${entry['id']}';
+    try {
+      if (current == 'pending') {
+        final result = await api.call(
+          'POST',
+          route,
+          body: {
+            'occurredAt': entry['occurredAt'],
+            'location': entry['location'],
+          },
+        );
+        entry['status'] = result['status'] as String;
+        _nextPosition = DateTime.now().add(const Duration(seconds: 15));
+      } else if (current == 'closing') {
+        await api.call('POST', '$route/finish');
+        entry['status'] = 'finished';
+      } else {
+        _nextPosition = DateTime.now().add(const Duration(seconds: 15));
+        final position = await _position();
+        if (!_visible || position == null) return;
+        entry['location'] = position;
+        await _persist();
+        if (!_visible) return;
+        final result = await api.call(
+          'POST',
+          '$route/location',
+          body: {'location': position},
+        );
+        entry['status'] = result['status'] as String;
+      }
+      await _persist();
+      message = null;
+    } catch (error) {
+      message = _describe(error);
+    } finally {
+      syncing = false;
+      notifyListeners();
+    }
+  }
+
+  Future<Json?> _position({bool askPermission = false}) async {
+    try {
+      if (!await Geolocator.isLocationServiceEnabled()) return null;
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied && askPermission) {
+        permission = await Geolocator.requestPermission();
+      }
+      if (permission != LocationPermission.always &&
+          permission != LocationPermission.whileInUse) {
+        return null;
+      }
+      const settings = LocationSettings(
+        accuracy: LocationAccuracy.high,
+        timeLimit: Duration(seconds: 7),
+      );
+      final position = await Geolocator.getCurrentPosition(
+        locationSettings: settings,
+      );
+      return {
+        'latitude': position.latitude,
+        'longitude': position.longitude,
+        'accuracy': position.accuracy,
+        'observedAt': position.timestamp.toUtc().toIso8601String(),
+      };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String _describe(Object error) {
+    if (error is ApiFailure) return error.message;
+    if (error is FormatException) {
+      return 'Periksa alamat laptop dan pastikan backend demo aktif.';
+    }
+    if (error is FileSystemException) {
+      return 'Penyimpanan di perangkat gagal. Periksa ruang penyimpanan.';
+    }
+    return 'Koneksi ke laptop terputus. Pastikan perangkat terhubung ke jaringan demo.';
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _visible = state == AppLifecycleState.resumed;
+    if (_visible) unawaited(sync());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _poll?.cancel();
+    _clock?.cancel();
+    _api?.close();
+    super.dispose();
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "functions": { "source": "server" },
+  "firestore": { "rules": "firestore.rules" },
+  "hosting": {
+    "public": "receiver",
+    "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
+    "rewrites": [{ "source": "/api/**", "function": "api" }]
+  },
+  "emulators": {
+    "auth": { "host": "127.0.0.1", "port": 9099 },
+    "firestore": { "host": "127.0.0.1", "port": 8080 },
+    "functions": { "host": "127.0.0.1", "port": 5001 },
+    "hosting": { "host": "0.0.0.0", "port": 5000 },
+    "ui": { "host": "127.0.0.1", "port": 4000 },
+    "singleProjectMode": true
+  }
+}

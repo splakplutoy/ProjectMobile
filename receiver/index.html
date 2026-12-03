@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+  <title>Penerima SOS · Campus Safety</title>
+  <link rel="stylesheet" href="receiver.css">
+  <script src="receiver.js" defer></script>
+</head>
+<body>
+  <header class="mast">
+    <div class="wrap bar">
+      <span class="brand">Campus Safety SOS</span>
+      <span class="environment">Demo kampus</span>
+    </div>
+  </header>
+  <main class="wrap">
+    <section id="signin" class="entry">
+      <div class="intro">
+        <h1>Masuk sebagai penerima</h1>
+        <p>Buka permintaan bantuan yang ditujukan kepada Anda. Halaman ini menampilkan lokasi terbaru yang dibagikan mahasiswa.</p>
+      </div>
+      <form id="login" class="panel">
+        <label for="email">Email penerima</label>
+        <input id="email" type="email" autocomplete="username" required>
+        <label for="password">Kata sandi</label>
+        <input id="password" type="password" autocomplete="current-password" required>
+        <p id="login-status" class="error" role="status" hidden></p>
+        <button id="submit" type="submit" class="primary">Masuk</button>
+        <div class="shortcuts">
+          <button type="button" class="quiet" data-account="kontak">Isi akun kontak uji</button>
+          <button type="button" class="quiet" data-account="petugas">Isi akun petugas uji</button>
+        </div>
+      </form>
+    </section>
+    <section id="inbox" hidden>
+      <div class="inbox-head">
+        <div>
+          <p id="recipient" class="recipient"></p>
+          <h1>Kotak masuk SOS</h1>
+          <p id="connection" class="connection" role="status">Memuat permintaan…</p>
+        </div>
+        <button id="logout" type="button" class="quiet">Keluar</button>
+      </div>
+      <p id="live-count" class="live-count" role="status"></p>
+      <div id="alerts" class="alerts"></div>
+    </section>
+  </main>
+</body>
+</html>
