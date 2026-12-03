@@ -241,7 +241,16 @@ class SosController extends ChangeNotifier with WidgetsBindingObserver {
       try {
         await _persist();
       } catch (_) {
-        (_api, profile, incident, serverInput) = previous;
+        final (
+          previousApi,
+          previousProfile,
+          previousIncident,
+          previousAddress,
+        ) = previous;
+        _api = previousApi;
+        profile = previousProfile;
+        incident = previousIncident;
+        serverInput = previousAddress;
         rethrow;
       }
       previous.$1?.close();
@@ -286,7 +295,12 @@ class SosController extends ChangeNotifier with WidgetsBindingObserver {
       return (data['alerts'] as List).cast<Json>();
     } on ApiFailure catch (error) {
       if (identical(_api, api)) {
-        _handleRequestError(error);
+        if (error.code == 403) {
+          reauthenticationRequired = true;
+          message = 'Akses penerima sudah berubah. Masuk kembali.';
+        } else {
+          _handleRequestError(error);
+        }
         notifyListeners();
       }
       rethrow;

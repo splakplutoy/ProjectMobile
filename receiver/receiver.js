@@ -88,12 +88,12 @@ function signOut() {
   document.title = 'Campus Safety SOS';
 }
 
-function requireSignIn() {
+function requireSignIn(message = 'Sesi berakhir. Masuk kembali dengan akun yang sama untuk melanjutkan.') {
   const email = account?.email;
   signOut();
   if (email) $('#email').value = email;
   $('#login-status').hidden = false;
-  $('#login-status').textContent = 'Sesi berakhir. Masuk kembali dengan akun yang sama untuk melanjutkan.';
+  $('#login-status').textContent = message;
 }
 
 function element(tag, text, className) {
@@ -163,8 +163,8 @@ async function refresh(owner) {
       : [element('p', 'Belum ada SOS untuk akun ini.', 'empty')]));
   } catch (error) {
     if (owner !== generation) return;
-    if (error.status === 401) {
-      requireSignIn();
+    if (error.status === 401 || error.status === 403) {
+      requireSignIn(error.status === 403 ? 'Akses penerima sudah berubah. Masuk kembali.' : undefined);
       return;
     }
     connection('Sambungan terputus. Mencoba kembali…', 'offline');

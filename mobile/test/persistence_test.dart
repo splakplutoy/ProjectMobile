@@ -30,6 +30,7 @@ void main() {
         final attempts = <String>[];
         var reachable = false;
         var expired = false;
+        var inboxForbidden = false;
         var role = 'student';
         Completer<void>? holdCreate;
         final binding =
@@ -60,6 +61,11 @@ void main() {
             case '/api/me':
               response.write(jsonEncode({'uid': role, 'role': role}));
             case '/api/inbox':
+              if (inboxForbidden) {
+                response.statusCode = HttpStatus.forbidden;
+                response.write(jsonEncode({'error': 'Akses ditolak.'}));
+                break;
+              }
               response.write(
                 jsonEncode({
                   'alerts': [
@@ -168,6 +174,10 @@ void main() {
             expect((await reopened.readInbox()).single['id'], 'test-sos');
             reopened.startCountdown();
             expect(reopened.seconds, 0);
+            inboxForbidden = true;
+            await expectLater(reopened.readInbox(), throwsA(isA<ApiFailure>()));
+            expect(reopened.reauthenticationRequired, isTrue);
+            inboxForbidden = false;
             await reopened.signOut();
             expect(reopened.signedIn, isFalse);
           }

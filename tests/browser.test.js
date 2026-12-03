@@ -17,7 +17,7 @@ const send = (page) => page.getByRole('button', { name: /Minta bantuan/ }).click
 const pending = (page) => page.getByRole('heading', { name: 'Menunggu koneksi' }).waitFor();
 const selected = (page) => page.evaluate((key) => sessionStorage.getItem(key), selection);
 
-test('web roles and SOS recovery through the Firebase emulators', { timeout: 110000 }, async (t) => {
+test('web roles and SOS recovery through the Firebase emulators', { timeout: 145000 }, async (t) => {
   assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
   const browser = await chromium.launch(
     process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {},
@@ -64,6 +64,11 @@ test('web roles and SOS recovery through the Firebase emulators', { timeout: 110
 
   await context.setGeolocation({ latitude: -7.961, longitude: 112.6181, accuracy: 8 });
   await page.getByText('-7.96100, 112.61810', { exact: true }).waitFor();
+  const mirror = await context.newPage();
+  await mirror.goto(origin);
+  await signIn(mirror, 'mahasiswa', 'Permintaan bantuan');
+  await mirror.getByRole('heading', { name: 'SOS aktif', exact: true }).waitFor();
+  await mirror.evaluate(() => Object.defineProperty(document, 'hidden', { configurable: true, value: true }));
   await page.getByRole('button', { name: 'Akhiri SOS', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Akhiri SOS', exact: true }).click();
   await page.getByRole('heading', { name: 'SOS selesai', exact: true }).waitFor();
@@ -79,14 +84,34 @@ test('web roles and SOS recovery through the Firebase emulators', { timeout: 110
   assert.equal(matches[0].status, 'finished');
   assert.equal(matches[0].location.longitude, 112.6181);
 
+  await send(page);
+  await page.getByRole('heading', { name: 'SOS aktif', exact: true }).waitFor();
+  assert.notEqual(await selected(page), id);
+  assert.equal(await page.evaluate((key) => localStorage.getItem(key), outbox + id), null);
+  await mirror.evaluate(() => {
+    delete document.hidden;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await mirror.getByRole('heading', { name: 'SOS selesai', exact: true }).waitFor();
+  assert.equal(await mirror.getByRole('button', { name: 'Keluar', exact: true }).isEnabled(), true);
+  await mirror.close();
+  await page.getByRole('button', { name: 'Akhiri SOS', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Akhiri SOS', exact: true }).click();
+  await page.getByRole('heading', { name: 'SOS selesai', exact: true }).waitFor();
+
   for (const [role, name] of [['kontak', 'Raka (Kontak darurat)'], ['petugas', 'Petugas kampus uji']]) {
     await page.getByRole('button', { name: 'Keluar', exact: true }).click();
     await signIn(page, role, 'Kotak masuk SOS');
     await page.locator('#recipient').getByText(name, { exact: true }).waitFor();
     assert.equal(await page.getByRole('button', { name: /Minta bantuan/ }).isVisible(), false);
   }
+  await page.route('**/api/inbox', (route) => route.fulfill({ status: 403, json: { error: 'Akses ditolak.' } }));
+  await page.getByText('Akses penerima sudah berubah. Masuk kembali.', { exact: true }).waitFor();
+  assert.equal(await page.getByRole('heading', { name: 'Kotak masuk SOS' }).isVisible(), false);
 
-  const tabs = await browser.newContext({ permissions: ['geolocation'] });
+  const tabs = await browser.newContext({
+    permissions: ['geolocation'], geolocation: { latitude: -7.96, longitude: 112.61, accuracy: 20 },
+  });
   const first = await tabs.newPage();
   const second = await tabs.newPage();
   for (const tab of [first, second]) {
@@ -106,4 +131,11 @@ test('web roles and SOS recovery through the Firebase emulators', { timeout: 110
   const stored = await first.evaluate(({ key, ids }) => ids.map((id) =>
     JSON.parse(localStorage.getItem(key + id)).id), { key: outbox, ids });
   assert.deepEqual(stored, ids);
+  await first.close();
+  const recovered = second.waitForResponse((response) =>
+    response.url() === origin + '/api/sos/' + ids[0] && response.ok());
+  await second.unroute('**/api/sos/**');
+  await second.evaluate(() => window.dispatchEvent(new Event('online')));
+  assert.equal((await (await recovered).json()).status, 'active');
+  await second.getByRole('heading', { name: 'SOS aktif', exact: true }).waitFor();
 });

@@ -51,7 +51,7 @@ function startStudentView(profile, api, rememberAccount, requireSignIn) {
     element('send').hidden = !canStart;
     element('resume').hidden = true;
     if (canStart) {
-      try { element('resume').hidden = !outbox.pending(incident?.id); } catch { /* Storage may be blocked. */ }
+      try { element('resume').hidden = !outbox.pending(incident?.id).length; } catch { /* Storage may be blocked. */ }
     }
     element('countdown').hidden = !seconds;
     const secondsLabel = seconds + ' detik';
@@ -99,44 +99,74 @@ function startStudentView(profile, api, rememberAccount, requireSignIn) {
     });
   }
 
-  async function sync() {
-    if (stopped || syncing || !incident || document.hidden) return;
+  function refreshStored() {
+    if (!incident) return;
     try {
       const latest = outbox.latest(incident);
-      if (latest !== incident) {
-        incident = latest;
-        render();
-      }
+      const changed = latest.status !== incident.status ||
+        latest.location?.observedAt !== incident.location?.observedAt;
+      incident = latest;
+      if (changed) render();
     } catch { /* Keep the in-memory incident when storage is unavailable. */ }
-    const phase = incident.status;
-    if (phase !== 'pending' && phase !== 'closing' &&
-        (phase !== 'active' || Date.now() < nextUpdate || !secureLocation)) return;
-    syncing = true;
-    const route = '/sos/' + incident.id;
+  }
+
+  async function sendStored(entry) {
+    const route = '/sos/' + entry.id;
+    const result = entry.status === 'closing'
+      ? await api(route + '/finish', { method: 'POST' })
+      : await api(route, {
+        method: 'POST', body: { occurredAt: entry.occurredAt, location: entry.location },
+      });
+    return { ...entry, status: result.status };
+  }
+
+  async function sync() {
+    if (stopped || syncing) return;
+    refreshStored();
+    if (document.hidden) return;
+    const phase = incident?.status;
+    let queued = [];
     try {
-      if (phase === 'pending') {
-        const result = await api(route, {
-          method: 'POST', body: { occurredAt: incident.occurredAt, location: incident.location },
-        });
-        if (stopped || incident.status !== phase) return;
-        incident.status = result.status;
-        nextUpdate = Date.now() + 15000;
-      } else if (phase === 'closing') {
-        await api(route + '/finish', { method: 'POST' });
+      queued = outbox.pending(incident?.id).filter((entry) =>
+        entry.status === 'pending' || entry.status === 'closing' ||
+        (entry.status === 'locating' && Date.now() - Date.parse(entry.occurredAt) > 8000));
+    } catch { /* The open incident can still use its in-memory copy. */ }
+    const sendCurrent = phase === 'pending' || phase === 'closing';
+    const updateLocation = phase === 'active' && Date.now() >= nextUpdate && secureLocation;
+    if (!sendCurrent && !queued.length && !updateLocation) return;
+    syncing = true;
+    try {
+      if (sendCurrent) {
+        const result = await sendStored(incident);
         if (stopped) return;
-        incident.status = 'finished';
-      } else {
+        if (incident.status === phase) {
+          incident = result;
+          persist();
+        }
+        nextUpdate = Date.now() + 15000;
+      }
+      for (const entry of queued) {
+        const latest = outbox.latest(entry);
+        if (latest.status === 'active' || latest.status === 'finished') continue;
+        const result = await sendStored(latest);
+        if (stopped) return;
+        const saved = outbox.save(result, false);
+        if (!seconds && (!incident || incident.status === 'finished')) {
+          incident = outbox.save(saved);
+        }
+      }
+      if (updateLocation && incident.status === 'active' && !document.hidden) {
         nextUpdate = Date.now() + 15000;
         const location = await getLocation();
         if (stopped || !location || document.hidden || incident.status !== phase) return;
-        const result = await api(route + '/location', {
+        const result = await api('/sos/' + incident.id + '/location', {
           method: 'POST', body: { location },
         });
         if (stopped || incident.status !== phase) return;
         incident.location = location;
         incident.status = result.status;
+        persist();
       }
-      persist();
       notice = '';
     } catch (error) {
       if (stopped) return;
@@ -146,7 +176,7 @@ function startStudentView(profile, api, rememberAccount, requireSignIn) {
       syncing = false;
       if (!stopped) {
         render();
-        if (phase !== 'closing' && incident.status === 'closing') void sync();
+        if (phase !== 'closing' && incident?.status === 'closing') void sync();
       }
     }
   }
@@ -189,7 +219,7 @@ function startStudentView(profile, api, rememberAccount, requireSignIn) {
 
   on('resume', 'click', () => {
     try {
-      const saved = outbox.pending(incident?.id);
+      const saved = outbox.pending(incident?.id)[0];
       if (!saved) return;
       incident = saved;
       if (incident.status === 'locating') incident.status = 'pending';
@@ -286,7 +316,8 @@ function startStudentView(profile, api, rememberAccount, requireSignIn) {
   window.addEventListener('online', sync, { signal: listeners.signal });
   document.addEventListener('visibilitychange', sync, { signal: listeners.signal });
   window.addEventListener('storage', (event) => {
-    if (event.key?.startsWith(outbox.keyFor(''))) {
+    if (event.key && outbox.owns(event.key)) {
+      if (!syncing) refreshStored();
       render();
       void sync();
     }

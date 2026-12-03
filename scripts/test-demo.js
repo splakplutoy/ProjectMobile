@@ -15,8 +15,8 @@ const host = (service) => '127.0.0.1:' + config.emulators[service].port;
 const tests = ['server/demo.test.js'];
 if (process.argv.includes('--browser')) tests.push('tests/browser.test.js');
 
+writeFileSync(file, JSON.stringify(config), { flag: 'wx' });
 try {
-  writeFileSync(file, JSON.stringify(config), { flag: 'wx' });
   const result = spawnSync(process.execPath, [
     require.resolve('firebase-tools/lib/bin/firebase.js'),
     'emulators:exec', '--project', 'demo-campus-safety', '--config', file,
