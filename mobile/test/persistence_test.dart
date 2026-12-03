@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -19,7 +20,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test(
-    'pending SOS survives an app restart and retries the same request',
+    'SOS retries after restart and can finish during an in-flight request',
     () async {
       await HttpOverrides.runWithHttpOverrides(() async {
         final directory = await Directory.systemTemp.createTemp(
@@ -28,6 +29,7 @@ void main() {
         final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
         final attempts = <String>[];
         var reachable = false;
+        Completer<void>? holdCreate;
         final binding =
             TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
         const storage = MethodChannel('campus_safety/device');
@@ -54,12 +56,16 @@ void main() {
               response.write(jsonEncode({'uid': 'student', 'role': 'student'}));
             default:
               attempts.add(path);
+              final finishing = path.endsWith('/finish');
+              if (!finishing && holdCreate != null) await holdCreate.future;
               if (!reachable) {
                 response.statusCode = HttpStatus.serviceUnavailable;
               }
               response.write(
                 jsonEncode(
-                  reachable ? {'status': 'active'} : {'error': 'Offline'},
+                  reachable
+                      ? {'status': finishing ? 'finished' : 'active'}
+                      : {'error': 'Offline'},
                 ),
               );
           }
@@ -96,7 +102,25 @@ void main() {
           await reopened.sync();
           expect(reopened.status, 'active');
           expect(attempts.toSet(), {'/api/sos/$id'});
+          await reopened.finish();
+
+          attempts.clear();
+          holdCreate = Completer<void>();
+          reopened.startCountdown();
+          await _waitFor(() => attempts.isNotEmpty && reopened.syncing);
+          expect(reopened.canEnd, isTrue);
+          await reopened.finish();
+          expect(reopened.status, 'closing');
+          holdCreate.complete();
+          await _waitFor(
+            () => reopened.status == 'finished' && !reopened.syncing,
+          );
+          final second = reopened.incident!['id'];
+          expect(attempts, ['/api/sos/$second', '/api/sos/$second/finish']);
         } finally {
+          if (holdCreate != null && !holdCreate.isCompleted) {
+            holdCreate.complete();
+          }
           controller?.dispose();
           binding.setMockMethodCallHandler(storage, null);
           await server.close(force: true);

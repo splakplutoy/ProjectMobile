@@ -127,6 +127,7 @@ class SosController extends ChangeNotifier with WidgetsBindingObserver {
   bool loading = true;
   bool signingIn = false;
   bool syncing = false;
+  bool _savingFinish = false;
   String? message;
   String serverInput = suggestedServer;
   Json? profile;
@@ -145,7 +146,7 @@ class SosController extends ChangeNotifier with WidgetsBindingObserver {
   Json? get location => incident?['location'] as Json?;
   bool get canStart =>
       seconds == 0 && !syncing && (status == 'idle' || status == 'finished');
-  bool get canEnd => !syncing && (status == 'pending' || status == 'active');
+  bool get canEnd => status == 'pending' || status == 'active';
   final Set<String> _retryStatuses = {'pending', 'closing'};
 
   Future<void> initialize() async {
@@ -344,6 +345,7 @@ class SosController extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> finish() async {
     if (!canEnd) return;
     final previous = status;
+    _savingFinish = true;
     incident!['status'] = 'closing';
     message = null;
     notifyListeners();
@@ -354,6 +356,8 @@ class SosController extends ChangeNotifier with WidgetsBindingObserver {
       message = _describe(error);
       notifyListeners();
       return;
+    } finally {
+      _savingFinish = false;
     }
     await sync();
   }
@@ -370,7 +374,9 @@ class SosController extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> sync() async {
     final api = _api;
     final entry = incident;
-    if (!_visible || api == null || entry == null || syncing) return;
+    if (!_visible || api == null || entry == null || syncing || _savingFinish) {
+      return;
+    }
     final current = status;
     final shouldUpdate =
         current == 'active' && DateTime.now().isAfter(_nextPosition);
@@ -388,6 +394,7 @@ class SosController extends ChangeNotifier with WidgetsBindingObserver {
             'location': entry['location'],
           },
         );
+        if (status != current) return;
         entry['status'] = result['status'] as String;
         _nextPosition = DateTime.now().add(const Duration(seconds: 15));
       } else if (current == 'closing') {
@@ -396,15 +403,16 @@ class SosController extends ChangeNotifier with WidgetsBindingObserver {
       } else {
         _nextPosition = DateTime.now().add(const Duration(seconds: 15));
         final position = await _position();
-        if (!_visible || position == null) return;
+        if (!_visible || position == null || status != current) return;
         entry['location'] = position;
         await _persist();
-        if (!_visible) return;
+        if (!_visible || status != current) return;
         final result = await api.call(
           'POST',
           '$route/location',
           body: {'location': position},
         );
+        if (status != current) return;
         entry['status'] = result['status'] as String;
       }
       await _persist();
@@ -414,6 +422,7 @@ class SosController extends ChangeNotifier with WidgetsBindingObserver {
     } finally {
       syncing = false;
       notifyListeners();
+      if (current != 'closing' && status == 'closing') unawaited(sync());
     }
   }
 
