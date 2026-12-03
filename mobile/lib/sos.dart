@@ -79,9 +79,11 @@ class DemoApi {
     if (token != null) {
       request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
     }
+    final bytes = body == null ? const <int>[] : utf8.encode(jsonEncode(body));
+    request.contentLength = bytes.length;
     if (body != null) {
       request.headers.contentType = ContentType.json;
-      request.write(jsonEncode(body));
+      request.add(bytes);
     }
     final response = await request.close().timeout(const Duration(seconds: 5));
     final payload = await response
@@ -98,6 +100,13 @@ class DemoApi {
         renew: false,
       );
       return call(method, route, body: body, renew: false);
+    }
+    if (response.statusCode >= 400 &&
+        response.headers.contentType?.mimeType != 'application/json') {
+      throw ApiFailure(
+        response.statusCode,
+        'Backend demo mengembalikan kesalahan. Coba lagi.',
+      );
     }
     final data = jsonDecode(payload) as Json;
     if (response.statusCode >= 400) {

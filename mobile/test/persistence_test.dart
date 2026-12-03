@@ -33,8 +33,16 @@ void main() {
         const storage = MethodChannel('campus_safety/device');
         binding.setMockMethodCallHandler(storage, (_) async => directory.path);
         server.listen((request) async {
-          await request.drain<void>();
+          final bytes = await request.expand((part) => part).toList();
           final path = request.uri.path;
+          if (request.method == 'POST' &&
+              request.contentLength != bytes.length) {
+            request.response
+              ..statusCode = HttpStatus.badRequest
+              ..write('Expected a fixed request size.');
+            await request.response.close();
+            return;
+          }
           final response = request.response
             ..headers.contentType = ContentType.json;
           switch (path) {
