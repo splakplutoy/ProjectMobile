@@ -4,21 +4,40 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _TestRecipient extends SosController {
+  _TestRecipient({this.withLocation = true, this.loseReceipt = false});
+
+  final bool withLocation;
+  final bool loseReceipt;
+  String? respondedTo;
+
   @override
-  Future<List<Json>> readInbox() async => [
-    {
-      'id': 'test-alert',
-      'status': 'active',
-      'senderName': 'Mahasiswa uji',
-      'occurredAt': '2026-12-03T09:00:00Z',
-      'location': {
-        'latitude': -7.9608,
-        'longitude': 112.6174,
-        'accuracy': 15,
-        'observedAt': '2026-12-03T09:00:00Z',
+  Future<void> respond(String id) async {
+    respondedTo = id;
+    if (loseReceipt) throw StateError('The response was lost after saving');
+  }
+
+  @override
+  Future<({List<Json> alerts, bool canRespond})> readInbox() async => (
+    canRespond: profile?['role'] == 'campus',
+    alerts: [
+      {
+        'id': 'test-alert',
+        'status': 'active',
+        'senderName': 'Mahasiswa uji',
+        'occurredAt': '2026-12-03T09:00:00Z',
+        if (respondedTo != null) 'respondedAt': '2026-12-03T09:00:01Z',
+        if (withLocation)
+          'location': {
+            'latitude': -7.9608,
+            'longitude': 112.6174,
+            'accuracy': 15,
+            'observedAt': DateTime.now()
+                .subtract(const Duration(seconds: 30))
+                .toIso8601String(),
+          },
       },
-    },
-  ];
+    ],
+  );
 }
 
 void main() {
@@ -62,7 +81,32 @@ void main() {
     expect(find.text('Kotak masuk SOS'), findsOneWidget);
     expect(find.text('Mahasiswa uji'), findsOneWidget);
     expect(find.text('Buka di peta'), findsOneWidget);
+    expect(
+      find.textContaining(RegExp(r'Diperbarui \d+ detik lalu')),
+      findsOneWidget,
+    );
+    expect(find.text('Akurasi sekitar 15 m'), findsOneWidget);
+    expect(find.text('Saya tanggapi'), findsNothing);
     expect(find.text('Minta bantuan'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    controller.dispose();
+  });
+
+  testWidgets('campus operator can respond without a location', (tester) async {
+    final controller = _TestRecipient(withLocation: false, loseReceipt: true)
+      ..profile = {'uid': 'campus', 'role': 'campus', 'name': 'Petugas uji'};
+    await tester.pumpWidget(MaterialApp(home: RecipientHome(sos: controller)));
+    await tester.pump();
+    expect(find.text('Koordinat belum tersedia.'), findsOneWidget);
+    await tester.tap(find.text('Saya tanggapi'));
+    await tester.pump();
+    expect(controller.respondedTo, 'test-alert');
+    expect(find.text('Tanggapan belum tercatat. Coba lagi.'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+    expect(find.text('Tanggapan belum tercatat. Coba lagi.'), findsNothing);
+    expect(find.text('Petugas kampus mulai menanggapi'), findsOneWidget);
+    expect(find.text('Saya tanggapi'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
     controller.dispose();
   });

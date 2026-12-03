@@ -31,8 +31,12 @@ void main() {
         var reachable = false;
         var expired = false;
         var inboxForbidden = false;
+        String? respondedAt;
+        var responsePosts = 0;
         var role = 'student';
         Completer<void>? holdCreate;
+        Completer<void>? holdRead;
+        Completer<void>? readStarted;
         final binding =
             TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
         const storage = MethodChannel('campus_safety/device');
@@ -68,14 +72,29 @@ void main() {
               }
               response.write(
                 jsonEncode({
+                  'canRespond': role == 'campus',
                   'alerts': [
                     {'id': 'test-sos'},
                   ],
                 }),
               );
+            case '/api/inbox/test-sos/respond':
+              if (role != 'campus') {
+                response.statusCode = HttpStatus.forbidden;
+                response.write(
+                  jsonEncode({'error': 'Gunakan akun petugas kampus.'}),
+                );
+                break;
+              }
+              responsePosts += 1;
+              response.write(jsonEncode({'respondedAt': respondedAt}));
             default:
               attempts.add(path);
               final finishing = path.endsWith('/finish');
+              if (request.method == 'GET' && holdRead != null) {
+                readStarted!.complete();
+                await holdRead.future;
+              }
               if (!finishing && holdCreate != null) await holdCreate.future;
               if (expired) {
                 response.statusCode = HttpStatus.unauthorized;
@@ -85,7 +104,10 @@ void main() {
                 response.write(jsonEncode({'error': 'Offline'}));
               } else {
                 response.write(
-                  jsonEncode({'status': finishing ? 'finished' : 'active'}),
+                  jsonEncode({
+                    'status': finishing ? 'finished' : 'active',
+                    if (request.method == 'GET') 'respondedAt': respondedAt,
+                  }),
                 );
               }
           }
@@ -142,7 +164,23 @@ void main() {
           );
           expect(reopened.reauthenticationRequired, isFalse);
           expect(attempts.toSet(), {'/api/sos/$id'});
+          respondedAt = DateTime.now().toUtc().toIso8601String();
+          await reopened.sync();
+          expect(reopened.hasResponse, isTrue);
+          final saved = File('${directory.path}/campus-safety-demo.json');
+          final state = jsonDecode(await saved.readAsString()) as Json;
+          expect((state['incident'] as Json)['respondedAt'], respondedAt);
+          expect(reopened.canEnd, isTrue);
+          holdRead = Completer<void>();
+          readStarted = Completer<void>();
+          final reading = reopened.sync();
+          await readStarted.future.timeout(const Duration(seconds: 3));
           await reopened.finish();
+          expect(reopened.status, 'finished');
+          holdRead.complete();
+          holdRead = null;
+          await reading;
+          expect(reopened.status, 'finished');
 
           attempts.clear();
           holdCreate = Completer<void>();
@@ -171,7 +209,17 @@ void main() {
               isTrue,
             );
             expect(reopened.profile?['role'], receiverRole);
-            expect((await reopened.readInbox()).single['id'], 'test-sos');
+            final inbox = await reopened.readInbox();
+            expect(inbox.alerts.single['id'], 'test-sos');
+            expect(inbox.canRespond, receiverRole == 'campus');
+            if (receiverRole == 'campus') {
+              await reopened.respond('test-sos');
+            } else {
+              await expectLater(
+                reopened.respond('test-sos'),
+                throwsA(isA<ApiFailure>()),
+              );
+            }
             reopened.startCountdown();
             expect(reopened.seconds, 0);
             inboxForbidden = true;
@@ -181,10 +229,12 @@ void main() {
             await reopened.signOut();
             expect(reopened.signedIn, isFalse);
           }
+          expect(responsePosts, 1);
         } finally {
           if (holdCreate != null && !holdCreate.isCompleted) {
             holdCreate.complete();
           }
+          if (holdRead != null && !holdRead.isCompleted) holdRead.complete();
           controller?.dispose();
           binding.setMockMethodCallHandler(storage, null);
           await server.close(force: true);

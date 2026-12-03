@@ -129,6 +129,7 @@ class SosController extends ChangeNotifier with WidgetsBindingObserver {
   bool reauthenticationRequired = false;
   bool syncing = false;
   bool _savingFinish = false;
+  bool _readingStatus = false;
   String? message;
   String serverInput = suggestedServer;
   Json? profile;
@@ -145,6 +146,7 @@ class SosController extends ChangeNotifier with WidgetsBindingObserver {
   bool get signedIn => profile != null;
   bool get isStudent => profile?['role'] == 'student';
   String get status => incident?['status'] as String? ?? 'idle';
+  bool get hasResponse => incident?['respondedAt'] != null;
   Json? get location => incident?['location'] as Json?;
   bool get canStart =>
       isStudent &&
@@ -285,14 +287,17 @@ class SosController extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  Future<List<Json>> readInbox() async {
+  Future<({List<Json> alerts, bool canRespond})> readInbox() async {
     final api = _api;
     if (api == null || isStudent) {
       throw const ApiFailure(403, 'Masuk dengan akun penerima.');
     }
     try {
       final data = await api.call('GET', 'inbox');
-      return (data['alerts'] as List).cast<Json>();
+      return (
+        alerts: (data['alerts'] as List).cast<Json>(),
+        canRespond: data['canRespond'] == true,
+      );
     } on ApiFailure catch (error) {
       if (identical(_api, api)) {
         if (error.code == 403) {
@@ -301,6 +306,22 @@ class SosController extends ChangeNotifier with WidgetsBindingObserver {
         } else {
           _handleRequestError(error);
         }
+        notifyListeners();
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> respond(String id) async {
+    final api = _api;
+    if (api == null || isStudent) {
+      throw const ApiFailure(403, 'Masuk dengan akun penerima.');
+    }
+    try {
+      await api.call('POST', 'inbox/$id/respond');
+    } on ApiFailure catch (error) {
+      if (identical(_api, api) && error.code == 401) {
+        _handleRequestError(error);
         notifyListeners();
       }
       rethrow;
@@ -428,7 +449,11 @@ class SosController extends ChangeNotifier with WidgetsBindingObserver {
     final current = status;
     final shouldUpdate =
         current == 'active' && DateTime.now().isAfter(_nextPosition);
-    if (!_retryStatuses.contains(current) && !shouldUpdate) return;
+    if (!_retryStatuses.contains(current) && current != 'active') return;
+    if (current == 'active' && !shouldUpdate) {
+      await _readActiveState(api, entry);
+      return;
+    }
     syncing = true;
     notifyListeners();
     final route = 'sos/${entry['id']}';
@@ -449,29 +474,73 @@ class SosController extends ChangeNotifier with WidgetsBindingObserver {
         await api.call('POST', '$route/finish');
         entry['status'] = 'finished';
       } else {
-        _nextPosition = DateTime.now().add(const Duration(seconds: 15));
-        final position = await _position();
-        if (!_visible || position == null || status != current) return;
-        entry['location'] = position;
-        await _persist();
-        if (!_visible || status != current) return;
-        final result = await api.call(
-          'POST',
-          '$route/location',
-          body: {'location': position},
-        );
-        if (status != current) return;
-        entry['status'] = result['status'] as String;
+        final result = await _updateLocation(api, route, entry);
+        if (!_isActiveEntry(api, entry)) return;
+        if (result != null) {
+          await _receiveActiveState(entry, result);
+          message = null;
+        } else if (_visible) {
+          unawaited(_readActiveState(api, entry));
+        }
+        return;
       }
       await _persist();
       message = null;
     } catch (error) {
-      _handleRequestError(error);
+      if (identical(_api, api)) _handleRequestError(error);
     } finally {
       syncing = false;
-      notifyListeners();
-      if (current != 'closing' && status == 'closing') unawaited(sync());
+      if (_api != null) {
+        notifyListeners();
+        if (current != 'closing' && status == 'closing') unawaited(sync());
+      }
     }
+  }
+
+  bool _isActiveEntry(DemoApi api, Json entry) =>
+      identical(_api, api) && identical(incident, entry) && status == 'active';
+
+  Future<void> _receiveActiveState(Json entry, Json result) async {
+    final previousResponse = entry['respondedAt'];
+    final respondedAt = result['respondedAt'] ?? previousResponse;
+    final nextStatus = result['status'] as String;
+    if (nextStatus == 'active' && respondedAt == previousResponse) return;
+    entry['respondedAt'] = respondedAt;
+    entry['status'] = nextStatus;
+    try {
+      await _persist();
+    } catch (_) {
+      entry['respondedAt'] = previousResponse;
+      rethrow;
+    }
+  }
+
+  Future<void> _readActiveState(DemoApi api, Json entry) async {
+    if (_readingStatus) return;
+    _readingStatus = true;
+    try {
+      final result = await api.call('GET', 'sos/${entry['id']}');
+      if (!_isActiveEntry(api, entry)) return;
+      await _receiveActiveState(entry, result);
+      if (identical(_api, api) && status != 'closing') message = null;
+    } catch (error) {
+      if (_isActiveEntry(api, entry)) _handleRequestError(error);
+    } finally {
+      _readingStatus = false;
+      if (identical(_api, api)) notifyListeners();
+    }
+  }
+
+  Future<Json?> _updateLocation(DemoApi api, String route, Json entry) async {
+    _nextPosition = DateTime.now().add(const Duration(seconds: 15));
+    final position = await _position();
+    if (!_visible || position == null || !_isActiveEntry(api, entry)) {
+      return null;
+    }
+    entry['location'] = position;
+    await _persist();
+    if (!_visible || !_isActiveEntry(api, entry)) return null;
+    return api.call('POST', '$route/location', body: {'location': position});
   }
 
   Future<Json?> _position({bool askPermission = false}) async {
@@ -535,6 +604,7 @@ class SosController extends ChangeNotifier with WidgetsBindingObserver {
     _poll?.cancel();
     _clock?.cancel();
     _api?.close();
+    _api = null;
     super.dispose();
   }
 }
