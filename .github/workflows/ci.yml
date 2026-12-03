@@ -41,7 +41,13 @@ jobs:
           flutter analyze --no-pub
           flutter test --no-pub
       - name: Build Android APK
-        run: flutter build apk --debug --target-platform android-arm64 --no-pub
+        env:
+          GRADLE_USER_HOME: ${{ runner.temp }}/campus-gradle
+        run: |
+          mkdir -p "$GRADLE_USER_HOME"
+          # A clean Android build needs more Metaspace than the local laptop default.
+          printf '%s\n' 'org.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8' > "$GRADLE_USER_HOME/gradle.properties"
+          flutter build apk --debug --target-platform android-arm64 --no-pub
 
   firebase-web:
     name: Firebase and browser
